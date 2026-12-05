@@ -26,6 +26,10 @@ GROUPS = [
         S("default_capacity", "number", "20", "Default seats for a new batch", "You can still change the seats on each batch.", min=1, max=500),
         S("welcome_message_template", "longtext", "", "Approval message (WhatsApp)",
           "Placeholders: {name} {ref} {academy} {email} {password}. Leave empty for the standard message."),
+        # v0.8.65: Admissions -> By course and batch -> WhatsApp, for waitlisted (and pending) applicants
+        S("waitlist_message_template", "longtext", "", "Seat offer message to waitlisted applicants (WhatsApp)",
+          "Placeholders: {name} {ref} {academy} {course} {batch} {days} {time} {start_date} {registration_fee} {monthly_fee} {total} "
+          "{bank_name} {account_name} {account_number} {seats_left}. Leave empty for the standard message, which asks for the registration fee and the first month's fee."),
     ]),
     ("classes", "Classes and attendance", "", [
         S("join_early_min", "number", "15", "Join class button appears (minutes before start)", min=0, max=120),

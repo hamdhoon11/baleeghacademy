@@ -281,6 +281,9 @@ DO.emDel = async d => {
 
 // ---------- admissions (Session 10): ONE view. The review panel sits above the list; deleting ID copies is its own action with a confirmation ----------
 views.admissions = async () => {
+  // v0.8.65: two views of the same applications: the review list, and the table by course and batch
+  const mode = `<div class="seg" role="group" aria-label="${esc(t("View"))}"><button type="button" class="btn sm ${S.apMode === "board" ? "alt" : ""}" data-do="apMode" data-m="list" aria-pressed="${S.apMode !== "board"}">${esc(t("Review list"))}</button><button type="button" class="btn sm ${S.apMode === "board" ? "" : "alt"}" data-do="apMode" data-m="board" aria-pressed="${S.apMode === "board"}">${esc(t("By course and batch"))}</button></div>`;
+  if (S.apMode === "board" && !S.sel) return `<h1>${t("admissions")}</h1>${mode}${await apBoard()}`;
   const f = S.filter || "pending";
   const [list0, bs] = await Promise.all([api("/applications?status=" + f), api("/batches"), bmLoad()]);
   const list = bfSort("apps", list0.filter(r => bfKeep("apps", null, r.batch_id || null) || (bfVal("apps") === "none" && !r.batch_id)), r => null, r => r.full_name, r => r.batch_id);   // v0.8.55: by the batch asked for
@@ -300,8 +303,63 @@ views.admissions = async () => {
       <p><button type="button" class="btn sm alt" data-do="apBack">${t("back")}</button></p></div>` : "";
   const C = full ? (() => { const bopts = [["", "-"], ...bs.filter(x => x.course_id === full.course_id).map(x => [x.id, x.code])];
     return `<div class="panel"><h2>${esc(t("Correct details"))}</h2><form class="row" id="fa">${iv("fa_n", "name", full.full_name)}${iv("fa_d", "date_of_birth", full.date_of_birth, "date")}${iv("fa_p", "Phone", full.phone, "tel")}${iv("fa_e", "email", full.email, "email")}${iv("fa_i", "Island", full.island)}${iv("fa_g", "Grade / class", full.grade)}${sel("fa_c", "course", courses.filter(x => x.is_active || x.id === full.course_id).map(x => [x.id, x.name + " " + (x.level || "")]), full.course_id)}${sel("fa_b", "batch", bopts, full.batch_id)}${full.is_minor ? iv("fa_gn", "guardian_name", full.guardian_name) + iv("fa_gr", "Guardian relationship", full.guardian_relationship) + iv("fa_gp", "Guardian phone", full.guardian_phone) : ""}<button class="btn alt">${t("save")}</button></form><p class="hint">${esc(t("If you change the course, pick the batch again after saving."))}</p></div>`; })() : "";
-  return `${a ? crumbFor(a.full_name, {sel: null}) : ""}<h1>${t("admissions")}</h1>${R}${D}${C}<div class="panel"><p>${xlBtns("/applications/export", "status=" + f, "applications-" + f)}</p><label>${t("status")}<select id="af">${["pending", "waitlist", "approved", "rejected"].map(x => `<option value="${x}" ${x === f ? "selected" : ""}>${esc(t(x === "waitlist" ? "waitlist" : x))}</option>`).join("")}</select></label> ${bfBar("apps", false)}${["pending", "waitlist"].includes(f) ? bulkBar("apps", [...(f === "pending" ? [["apBulkWait", "put_waitlist"]] : []), ["apBulkReject", "reject", true]], list.map(r => r.id)) + bulkAll("apps", list.map(r => r.id)) : ""}${table(["ref", "full_name", "course_name", "batch_code", "phone", "created_at"], list, r => `${["pending", "waitlist"].includes(f) ? bulkBox("apps", r.id, r.full_name) + " " : ""}<button class="btn sm" data-do="apReview" data-id="${r.id}" data-rev="${r.id}">${t("review")}</button>`, t("admissions"))}</div>`;
+  return `${a ? crumbFor(a.full_name, {sel: null}) : ""}<h1>${t("admissions")}</h1>${a ? "" : mode}${R}${D}${C}<div class="panel"><p>${xlBtns("/applications/export", "status=" + f, "applications-" + f)}</p><label>${t("status")}<select id="af">${["pending", "waitlist", "approved", "rejected"].map(x => `<option value="${x}" ${x === f ? "selected" : ""}>${esc(t(x === "waitlist" ? "waitlist" : x))}</option>`).join("")}</select></label> ${bfBar("apps", false)}${["pending", "waitlist"].includes(f) ? bulkBar("apps", [...(f === "pending" ? [["apBulkWait", "put_waitlist"]] : []), ["apBulkReject", "reject", true]], list.map(r => r.id)) + bulkAll("apps", list.map(r => r.id)) : ""}${table(["ref", "full_name", "course_name", "batch_code", "phone", "created_at"], list, r => `${["pending", "waitlist"].includes(f) ? bulkBox("apps", r.id, r.full_name) + " " : ""}<button class="btn sm" data-do="apReview" data-id="${r.id}" data-rev="${r.id}">${t("review")}</button>`, t("admissions"))}</div>`;
 };
+DO.apMode = d => { S.apMode = d.m; S.sel = null; S.result = null; };
+// v0.8.65: applications by course and batch: counts by status, seats, a seat-offer WhatsApp message, and moving an applicant to another batch
+const AP_ST = {pending: ["Pending", "warn"], waitlist: ["Waitlist", ""], approved: ["Approved", "ok"], rejected: ["Rejected", "bad"]};
+async function apBoard() {
+  const o = S.apb = S.apb || {status: "open", course: ""};
+  const q = new URLSearchParams({status: o.status, ...(o.course ? {course_id: o.course} : {})}).toString();
+  const [d, courses] = await Promise.all([api("/applications/board?" + q), api("/courses")]);
+  S.apbQ = q; S.apbWa = {}; S.apbChoices = d.batch_choices;
+  mount(() => {
+    $("#apb_s").onchange = e => { S.apb = {...S.apb, status: e.target.value}; render(); };
+    $("#apb_c").onchange = e => { S.apb = {...S.apb, course: e.target.value}; render(); };
+  });
+  const counts = (c, cls = "") => ["pending", "waitlist", "approved", "rejected"].filter(k => c[k]).map(k => tag(`${t(AP_ST[k][0])} ${c[k]}`, AP_ST[k][1])).join(" ") || `<span class="hint">${esc(t("No applications"))}</span>`;
+  const opts = (a, courseId) => d.batch_choices.map(b => `<option value="${b.id}" ${b.id === a.batch_id ? "selected" : ""}>${esc(b.code)} · ${b.seats_left ? esc(t("{n} left").replace("{n}", b.seats_left)) : esc(t("full"))} · ${esc(b.course)}</option>`).join("");
+  const person = a => {
+    const open = ["pending", "waitlist"].includes(a.status);
+    if (open) S.apbWa[a.id] = {applicant: a.wa_url, guardian: a.wa_guardian_url, name: a.full_name};
+    const contacted = a.contacted_at ? `<br><span class="hint">${esc(t("WhatsApp opened {d}").replace("{d}", fmtDate(a.contacted_at)))}${a.contact_count > 1 ? ` (${a.contact_count}×)` : ""}${a.contacted_by_name ? " · " + esc(a.contacted_by_name) : ""}</span>` : "";
+    const move = open ? `<div class="rowflex"><label class="sr-only" for="apbb_${a.id}">${esc(t("Batch"))}</label><select id="apbb_${a.id}"><option value="">${esc(t("No batch yet"))}</option>${opts(a)}</select><button type="button" class="btn sm alt" data-do="apbMove" data-id="${a.id}">${esc(t("save"))}</button></div>` : "";
+    const wa = open ? (a.wa_url ? `<button type="button" class="btn sm" data-do="apbWa" data-id="${a.id}" data-to="applicant">${esc(t("WhatsApp"))}</button>` : `<span class="hint">${esc(t("No valid phone number"))}</span>`)
+      + (a.wa_guardian_url ? ` <button type="button" class="btn sm alt" data-do="apbWa" data-id="${a.id}" data-to="guardian">${esc(t("Guardian"))}</button>` : "")
+      + `<details class="sub"><summary>${esc(t("Message"))}</summary><p class="hint" style="white-space:pre-wrap">${esc(a.message || "")}</p></details>` : "";
+    return `<tr><td><div><b>${esc(a.full_name)}</b><br><span class="hint">${esc(a.ref)} · ${esc(a.phone || "")}${a.is_minor ? " · &lt;18" : ""}</span></div></td><td>${tag(t(AP_ST[a.status][0]), AP_ST[a.status][1])}</td>`
+      + `<td class="nw">${esc(fmtDate(a.created_at))}</td><td><div class="apb-c">${move || esc(a.status === "rejected" ? (a.reject_reason || "") : "")}</div></td><td><div class="apb-c">${wa}${contacted}</div></td>`
+      + `<td><button type="button" class="btn sm alt" data-do="apbReview" data-id="${a.id}" data-s="${a.status}">${esc(t("review"))}</button></td></tr>`;
+  };
+  const group = g => {
+    const head = g.batch_id ? `${esc(t("Batch"))} ${esc(g.code)}${g.days || g.time ? " · " + esc([g.days, g.time].filter(Boolean).join(" ")) : ""}${g.start_date ? " · " + esc(t("starts {d}").replace("{d}", g.start_date)) : ""}` : esc(t("No batch chosen yet"));
+    const seats = g.batch_id ? ` <span class="hint">${esc(t("{e} of {c} seats taken").replace("{e}", g.enrolled).replace("{c}", g.capacity))}${g.enrol_waitlist ? " · " + esc(t("{n} enrolled on the waitlist").replace("{n}", g.enrol_waitlist)) : ""}</span> ${g.seats_left ? tag(t("{n} seats left").replace("{n}", g.seats_left), "ok") : tag(t("Full"), "bad")}` : "";
+    const body = g.applicants.length ? `<div class="apb-t"><table><thead><tr><th scope="col">${esc(t("Applicant"))}</th><th scope="col">${esc(t("status"))}</th><th scope="col">${esc(t("Applied"))}</th><th scope="col">${esc(t("Batch"))}</th><th scope="col">${esc(t("Contact"))}</th><th scope="col"><span class="sr-only">${esc(t("actions"))}</span></th></tr></thead><tbody>${g.applicants.map(person).join("")}</tbody></table></div>`
+      : `<p class="hint">${esc(t("No applications shown here"))}</p>`;
+    return `<div class="apb-g"><h3>${head}${seats}</h3><p>${counts(g.counts)}</p>${body}</div>`;
+  };
+  const fees = c => [c.registration_fee_mvr ? t("Registration MVR {n}").replace("{n}", c.registration_fee_mvr) : "", c.monthly_fee_mvr ? t("Monthly MVR {n}").replace("{n}", c.monthly_fee_mvr) : ""].filter(Boolean).join(" · ");
+  const T = d.totals;
+  return `<div class="panel"><div class="rowflex row"><label>${t("Show")}<select id="apb_s">${[["open", "Pending and waitlist"], ["all", "All"], ["pending", "Pending"], ["waitlist", "Waitlist"], ["approved", "Approved"], ["rejected", "Rejected"]].map(([v, l]) => `<option value="${v}" ${v === o.status ? "selected" : ""}>${esc(t(l))}</option>`).join("")}</select></label>`
+    + `<label>${t("course")}<select id="apb_c"><option value="">${esc(t("All courses"))}</option>${courses.map(c => `<option value="${c.id}" ${String(c.id) === String(o.course) ? "selected" : ""}>${esc(c.name + (c.level ? " " + c.level : ""))}</option>`).join("")}</select></label>`
+    + `<button type="button" class="btn sm alt" data-do="apbXlsx">${esc(t("Download Excel"))}</button></div>`
+    + `<p>${esc(t("All applications"))}: <b>${T.total}</b> · ${counts(T)}</p><p class="hint">${esc(t("WhatsApp opens your own WhatsApp with the seat-offer message ready: the course, batch, days and time, the registration fee and the first month's fee, and the bank details. You press Send. Change the text in Settings > Admissions."))}</p></div>`
+    + (d.courses.length ? d.courses.map(c => `<details class="panel" open><summary><b>${esc(c.name + (c.level ? " " + c.level : ""))}</b> · ${c.counts.total} ${esc(t(c.counts.total === 1 ? "application" : "applications"))} ${counts(c.counts)}${fees(c) ? `<br><span class="hint">${esc(fees(c))}</span>` : ""}</summary>${c.groups.map(group).join("")}</details>`).join("")
+      : `<div class="panel"><p>${esc(t("No applications for this choice."))}</p></div>`);
+}
+DO.apbWa = async d => {
+  const w = (S.apbWa || {})[d.id] || {}, url = d.to === "guardian" ? w.guardian : w.applicant;
+  if (!url) return false;
+  window.open(url, "_blank", "noopener");   // first, inside the tap, so a pop-up blocker lets it through
+  await api("/applications/" + d.id + "/contacted", "POST", {to: d.to}); flash(t("WhatsApp opened for {n}").replace("{n}", w.name || ""), true);
+};
+DO.apbMove = async d => {
+  const v = $("#apbb_" + d.id).value, b = (S.apbChoices || []).find(x => String(x.id) === v);
+  const body = b ? {course_id: b.course_id, batch_id: b.id} : {batch_id: null};
+  await api("/applications/" + d.id, "PATCH", body); flash(b ? t("Moved to {b}").replace("{b}", b.label) : t("saved"), true);
+};
+DO.apbXlsx = async () => { await fetchFile("/applications/board.xlsx?" + (S.apbQ || ""), {name: "admissions-by-batch.xlsx"}); return false; };
+DO.apbReview = d => { S.filter = d.s; go({sel: +d.id, result: null}); return false; };
 DO.apBulkWait = async () => { const had = bulkSel("apps").includes(S.sel); await bulkRun("apps", id => api("/applications/" + id + "/waitlist", "POST")); if (had) closeDetail({sel: null}); };
 DO.apBulkReject = async () => {
   const n = bulkSel("apps").length, r = await ui.ask(t("reject") + " · " + n, {label: t("reason_prompt"), required: true, multiline: true, danger: true, okText: t("reject")});

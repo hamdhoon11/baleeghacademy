@@ -615,3 +615,9 @@
 - Front end: admin.js fnStatementPanel, fnExpImport, DO.fnCatEdit/fisGet/fisReg, USD field in the expense form; fees.js fxLate, DO.fxNote/fxGridXlsx/fxRtCode, fxRegImport; CSS `.is` (income statement). sw.js v0.8.64.
 - Tests: test_v0864.py (made-up workbook with the registry's shape; the real file is NOT in the repo, which is public), e2e_v0864.py. 611 unit tests pass.
 - Not run: PostgreSQL (no driver here), live Vercel.
+
+## Done: v0.8.65 (see CHANGES-v0.8.65.md)
+- admissions_board.py (new): GET /api/applications/board(.xlsx), POST /api/applications/<id>/contacted; message() builds the seat offer (setting waitlist_message_template or the standard text).
+- applications.contacted_at/contacted_by/contact_count (dbx init_schema; removeperson PLAN NULLs contacted_by).
+- admin.js: views.admissions has S.apMode ("board" shows apBoard()); DO.apMode/apbWa/apbMove/apbXlsx/apbReview. Moving uses the existing PATCH. CSS .apb-g/.apb-t (phones: one block per cell).
+- Tests: test_v0865.py, e2e_v0865.py (wa.me answered locally by ctx.route). 618 unit tests pass.

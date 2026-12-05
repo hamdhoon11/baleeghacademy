@@ -1441,6 +1441,7 @@ def create_app(config=None):
     todo.register(app, ns)       # v0.8.35: Dashboard "To do today"   # v0.8.34: storage health and the list of records whose file is gone
     import whatsapp
     whatsapp.register(app, ns, lambda: app.config["NOW"]() if app.config.get("NOW") else dt.datetime.now(MVT))   # Session 29: WhatsApp click-to-chat by phone number
+    import admissions_board; admissions_board.register(app, ns, lambda: app.config["NOW"]() if app.config.get("NOW") else dt.datetime.now(MVT))   # v0.8.65: admissions by course and batch
 
     # ---------- scheduler (not role-based: it is called by Vercel Cron with the CRON_SECRET) ----------
     @app.route("/api/cron/generate-invoices", methods=["GET", "POST"])

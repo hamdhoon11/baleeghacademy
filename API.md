@@ -444,3 +444,12 @@ Changed in Session 32: `GET /api/users` needs the People area for full details; 
 | GET | /fees/status-grid.xlsx | admin (fees) | The fee grid as Excel, one sheet per batch, with months late and comments |
 
 Changed: `GET /fees/status-grid` adds per student `months_late`, `owed_late`, `late_since`, `note`, `note_by`, `note_at`, and per batch `counts[month] = {paid, not_paid}`. `GET/POST/PATCH /expense-categories` take `code` and `kind` (`operating` or `capital`). `GET/POST/PATCH /revenue-types` take `ledger_code`. `POST/PATCH /expenses` take `supplier`, `supplier_gst_no`, `invoice_no`, `gst_mvr`, `usd_amount`, `fx_rate`, `amount_exact`; `GET /expenses` returns them and `usd_rate`; the expenses export has them as extra columns.
+
+## v0.8.65: admissions by course and batch (admissions_board.py)
+| Method | Path | Who | Purpose |
+|---|---|---|---|
+| GET | /applications/board | admin (admissions) | `?status=open` (pending + waitlist, default) \| `all` \| a status; `&course_id=`. Courses → batches (and "no batch chosen") → applicants, counts by status (always all statuses), seats (capacity, enrolled, seats_left), fees, `batch_choices`. Pending and waitlisted applicants have `message`, `wa_url`, `wa_guardian_url` (minors) |
+| GET | /applications/board.xlsx | admin (admissions) | Same rows as Excel |
+| POST | /applications/<id>/contacted | admin (admissions) | `{to: applicant\|guardian}`: records contacted_at/by and contact_count; activity log `application_contacted` |
+
+Setting `waitlist_message_template` (Admissions). The batch is changed with the existing `PATCH /applications/<id> {course_id, batch_id}`.
