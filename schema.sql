@@ -136,7 +136,10 @@ CREATE TABLE IF NOT EXISTS applications (
   student_user_id INTEGER REFERENCES users(id),
   decided_by INTEGER REFERENCES users(id),
   decided_at TEXT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  contacted_at TEXT,                          -- v0.8.65: the last time the office opened WhatsApp to this applicant (Maldives time, ISO)
+  contacted_by INTEGER REFERENCES users(id),
+  contact_count INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_app_status ON applications(status);
 

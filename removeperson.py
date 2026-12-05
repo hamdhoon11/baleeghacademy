@@ -50,7 +50,7 @@ PLAN = {
     ("substitutions", "created_by"): NULL, ("substitutions", "removed_by"): NULL, ("substitutions", "original_teacher_id"): NULL,
     ("teacher_earnings", "calculated_by"): NULL, ("teacher_earnings", "approved_by"): NULL,
     ("teacher_payments", "recorded_by"): NULL, ("teacher_payments", "voided_by"): NULL, ("tutorial_submissions", "graded_by"): NULL,
-    ("wa_log", "sent_by"): NULL, ("fee_notes", "updated_by"): NULL, ("users", "account_changed_by"): NULL,
+    ("wa_log", "sent_by"): NULL, ("fee_notes", "updated_by"): NULL, ("applications", "contacted_by"): NULL, ("users", "account_changed_by"): NULL,
 }
 # columns without a database reference that still hold the person's id
 EXTRA_DELETE = (("login_events", "user_id"),)

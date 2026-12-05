@@ -332,6 +332,8 @@ def init_schema(conn, base):
     if "end_time" not in conn.columns("batches"): conn.execute("ALTER TABLE batches ADD COLUMN end_time TEXT")   # v0.8.58: class end time (NULL = course minutes)
     if "is_head" not in conn.columns("teachers"): conn.execute("ALTER TABLE teachers ADD COLUMN is_head INTEGER NOT NULL DEFAULT 0")   # v0.8.58: head teacher
     upgrade_v0864(conn)
+    for col, decl in (("contacted_at", "TEXT"), ("contacted_by", "INTEGER REFERENCES users(id)"), ("contact_count", "INTEGER NOT NULL DEFAULT 0")):   # v0.8.65
+        if col not in conn.columns("applications"): conn.execute(f"ALTER TABLE applications ADD COLUMN {col} {decl}")
     conn.execute("DROP INDEX IF EXISTS ux_earn_batch_period")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_earn_batch_period_seq ON teacher_earnings(batch_id, period, seq)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_batch ON audit_log(batch_id)")
