@@ -624,3 +624,7 @@
 
 ## Done: v0.8.66 (see CHANGES-v0.8.66.md)
 - payreports.py: period_of() (?month | ?from&to | ?range=all, MAX_MONTHS 36), build() sums build_month() per month (payments read once per month), by_month, by_student; to_xlsx_sheets(). fees.js: fxPrPeriod/fxPrName, Period select (#fxp_mode, #fxp_f, #fxp_t), DO.fxPrOne. Tests: test_v0866.py, e2e_v0866.py. 622 pass.
+
+## Done: v0.8.67 (see CHANGES-v0.8.67.md)
+- fees.py: invoice_for_month(), GET/POST /api/fees/pay-months, POST /api/payments/<id>/move; make_invoice(..., tell=False). fees.js: fxPmPanel/fxPmWire, DO.fxMove. Tests: test_v0867.py, e2e_v0867.py. 627 pass.
+- Known: tests/e2e_v0852.py fails on main too (it expects September in the grid's last 3 months; the clock has moved on).

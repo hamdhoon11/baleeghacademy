@@ -303,6 +303,57 @@ DO.fxGridPdf = async () => {   // v0.8.54: the grid as shown (same batch, months
   const f = S.fxRec || {}, q = new URLSearchParams(Object.entries({end: f.period, months: f.period ? 1 : (f.span || 3), batch_id: f.batch === "none" ? "" : f.batch, q: f.q}).filter(([, v]) => v)).toString();
   await fetchFile("/fees/status-grid.pdf" + (q ? "?" + q : ""), {name: "fee-status.pdf"}); return false;
 };
+// v0.8.67: money received now for other fee months (months with no invoice yet too), and moving a payment to the month it was for
+function fxPmPanel(studs, d) {
+  const pm = S.fxPm || {}, list = (studs || []).filter(s => s.is_active !== 0).sort((a, b) => (a.full_name || "").localeCompare(b.full_name || ""));
+  const head = `<h3 id="pm_h">${esc(t("Pay for months"))}</h3><p class="hint">${esc(t("For money paid now for other months: tick the months it was for. A month with no invoice yet gets one, then each ticked month is paid in full, with the date it was really paid."))}</p>`
+    + `<div class="rowflex row"><label>${esc(t("Student"))}<select id="pm_s"><option value="">${esc(t("Choose a student"))}</option>${list.map(s => `<option value="${s.id}" ${String(pm.sid) === String(s.id) ? "selected" : ""}>${esc(s.full_name)}</option>`).join("")}</select></label></div>`;
+  if (!pm.sid) return `<div class="sub pm">${head}</div>`;
+  if (!d || !d.enrolments.length) return `<div class="sub pm">${head}<p class="hint">${esc(t("This student has no course or batch with a monthly fee."))}</p></div>`;
+  const e = d.enrolments.find(x => String(x.enrollment_id) === String(pm.eid)) || d.enrolments[0];
+  const word = {paid: t("Paid"), waived: t("Waived"), open: t("To pay"), none: t("No invoice yet")};
+  const box = m => { const dis = m.state === "paid" || m.state === "waived";
+    return `<label class="pmm ${m.state}${m.future ? " fut" : ""}"><input type="checkbox" class="pmchk" value="${esc(m.month)}" data-b="${m.balance}" ${dis ? "disabled" : ""}${(pm.ticked || []).includes(m.month) && !dis ? " checked" : ""}>`
+      + `<b>${esc(fxMon(m.month))}</b><span>${esc(word[m.state])}${dis ? "" : " · " + mvr(m.balance)}</span></label>`; };
+  return `<div class="sub pm">${head}${d.enrolments.length > 1 ? `<div class="rowflex row"><label>${esc(t("Course and batch"))}<select id="pm_e">${d.enrolments.map(x => `<option value="${x.enrollment_id}" ${x === e ? "selected" : ""}>${esc(x.course + " · " + x.batch)}</option>`).join("")}</select></label></div>` : `<p><b>${esc(e.course + " · " + e.batch)}</b> <span class="hint">${esc(t("started {m}").replace("{m}", fxMon(e.start_month)))}</span></p>`}`
+    + `<form id="pm_f" data-e="${e.enrollment_id}"><fieldset class="pmg"><legend>${esc(t("Months this payment was for"))}</legend>${e.months.slice().reverse().map(box).join("")}</fieldset>`
+    + `<p class="pmt">${esc(t("Total"))}: <b id="pm_tot">MVR 0</b> <span class="hint" id="pm_n"></span></p><div class="row">`
+    + `${field("pm_m", t("fx_method"), "", ["cash", "bank_transfer", "other"].map(m => [m, t("fx_m_" + m)]))}<label>${t("Date paid")}<input id="pm_d" type="date" max="${mvToday()}" value="${mvToday()}"></label>`
+    + `<label>${t("fx_reference")}<input id="pm_r"></label><label>${t("fx_note")}<input id="pm_n2"></label><label>${t("fx_attach_slip")}<input id="pm_file" type="file" accept="${FX_SLIP_ACCEPT}"></label>`
+    + `<label class="inl"><input id="pm_t" type="checkbox"> ${esc(t("Tell the student"))}</label><button class="btn">${esc(t("Record payment for these months"))}</button></div></form></div>`;
+}
+function fxPmWire(d) {
+  const s = $("#pm_s"); if (s) s.onchange = () => { S.fxPm = {sid: s.value}; render(); };
+  const e = $("#pm_e"); if (e) e.onchange = () => { S.fxPm = {...S.fxPm, eid: e.value, ticked: []}; render(); };
+  const f = $("#pm_f"); if (!f) return;
+  const sum = () => { const ch = [...f.querySelectorAll(".pmchk:checked")]; $("#pm_tot").textContent = "MVR " + fmtNum(ch.reduce((a, x) => a + +x.dataset.b, 0));
+    $("#pm_n").textContent = ch.length ? `(${ch.length} ${t(ch.length === 1 ? "month" : "months")})` : ""; S.fxPm = {...S.fxPm, ticked: ch.map(x => x.value)}; };
+  f.querySelectorAll(".pmchk").forEach(x => x.onchange = sum); sum();
+  f.onsubmit = async ev => {
+    ev.preventDefault();
+    const months = [...f.querySelectorAll(".pmchk:checked")].map(x => x.value);
+    if (!months.length) { flash(t("Tick the months this payment was for"), false); return; }
+    const fd = new FormData();
+    fd.append("enrollment_id", f.dataset.e); fd.append("months", months.join(","));
+    fd.append("method", val("pm_m")); fd.append("paid_on", val("pm_d")); fd.append("reference", val("pm_r")); fd.append("note", val("pm_n2"));
+    if ($("#pm_t").checked) fd.append("notify", "1");
+    if ($("#pm_file").files[0]) fd.append("file", $("#pm_file").files[0]);
+    try {
+      const r = await apiForm("/fees/pay-months", fd);
+      S.fxPm = {sid: S.fxPm.sid, eid: S.fxPm.eid};
+      flash(t("Recorded MVR {m} for {n}").replace("{m}", fmtNum(r.total_mvr)).replace("{n}", months.map(fxMon).join(", ")) + (r.warnings.length ? " " + r.warnings.join(" ") : ""), true); render();
+    } catch (x) { flash(x.message, false); }
+  };
+}
+DO.fxMove = async d => {
+  const v = await ui.form(t("Move to another month") + " · " + d.n, [
+    {id: "month", label: t("The fee month it was really for"), type: "month", required: true, value: ""},
+    {id: "reason", label: t("Reason"), required: true, maxlength: 200, value: t("Paid in {m} for another month").replace("{m}", fxMon(d.m))}],
+    {okText: t("Move"), hint: t("MVR {a} now on {m}. The receipt number and the date paid stay the same; the month it moves from is owed again (void it if the student did not attend).").replace("{a}", fmtNum(+d.a)).replace("{m}", fxMon(d.m))});
+  if (!v) return false;
+  const r = await api(`/payments/${d.id}/move`, "POST", v);
+  flash(t("Moved from {a} to {b}").replace("{a}", fxMon(r.from_month)).replace("{b}", fxMon(r.to_month)), true);
+};
 DO.fxRecClear = () => { S.fxRec = {batch: "", q: "", period: "", span: (S.fxRec || {}).span || (window.innerWidth < 600 ? 3 : 6)}; };
 DO.fxEmail = async d => { await api(`/invoices/${d.id}/reminders/email`, "POST", {}); flash(t("fx_email_sent"), true); };
 DO.fxPrCsv = async () => { const q = fxPrQuery(); await download("/fees/payment-report.csv?" + q, `payments-${fxPrName()}.csv`); return false; };
@@ -407,8 +458,10 @@ const FX = {
     const f = S.fxRec = S.fxRec || {batch: "", q: "", period: "", span: window.innerWidth < 600 ? 3 : 6};   // v0.8.53: fewer months on a phone
     const qs = new URLSearchParams(Object.entries({batch_id: f.batch, period: f.period, q: f.q}).filter(([, v]) => v)).toString();
     const gq = new URLSearchParams(Object.entries({end: f.period, months: f.period ? 1 : (f.span || 3), batch_id: f.batch === "none" ? "" : f.batch, q: f.q}).filter(([, v]) => v)).toString();
-    const [inv, pays, bl, grid] = await Promise.all([api("/invoices?status=open"), api("/payments" + (qs ? "?" + qs : "")), api("/batches").catch(() => []),
-      f.batch === "none" ? {months: [], batches: []} : api("/fees/status-grid?" + gq).catch(() => ({months: [], batches: []}))]);
+    const pm = S.fxPm = S.fxPm || {sid: ""};
+    const [inv, pays, bl, grid, studs, pmd] = await Promise.all([api("/invoices?status=open"), api("/payments" + (qs ? "?" + qs : "")), api("/batches").catch(() => []),
+      f.batch === "none" ? {months: [], batches: []} : api("/fees/status-grid?" + gq).catch(() => ({months: [], batches: []})),
+      api("/users?role=student").catch(() => []), pm.sid ? api("/fees/pay-months?student_id=" + pm.sid).catch(() => null) : null]);
     const key = i => i.batch_id ? String(i.batch_id) : "none";
     const shown = inv.filter(i => (!f.batch || key(i) === f.batch) && (!f.period || i.period === f.period) && (!f.q || (i.student_name || "").toLowerCase().includes(f.q.toLowerCase())));
     S.fxRecInv = inv;
@@ -421,6 +474,7 @@ const FX = {
       const rd = () => ({batch: val("fxrf_b"), period: val("fxrf_m"), q: val("fxrf_q"), span: $("#fxrf_s") ? +val("fxrf_s") : (S.fxRec.span || 3)});
       for (const id of ["fxrf_b", "fxrf_m", "fxrf_s"]) { const el = $("#" + id); if (el) el.onchange = () => { S.fxRec = rd(); render(); }; }
       if (fi) fi.onchange = () => { const x = inv.find(i => i.id === +fi.value); if (x && $("#fxp_a")) $("#fxp_a").value = x.balance; };
+      fxPmWire(pmd);
     });
     // filters: batch, fee month, name (they narrow both the open fees and the payments below)
     const batches = [...new Map(inv.filter(i => i.batch_id).map(i => [String(i.batch_id), `${i.course_name || ""} ${i.batch_code || ""}`.trim()])).entries()];
@@ -445,11 +499,12 @@ const FX = {
       + `</details>`).join("");
     return `<div class="panel"><h2>${t("fx_tab_record")}</h2>${filt}
       <h3>${esc(t("Fee status by batch"))}</h3><p class="seg"><button type="button" class="btn sm alt" data-do="fxGridPdf">${esc(t("Download PDF"))}</button><button type="button" class="btn sm alt" data-do="fxGridXlsx">${esc(t("Download Excel"))}</button></p>${fxGrid(grid)}${open ? `<h3>${esc(t("Other invoices"))}</h3>${open}` : ""}${!inv.length ? `<p class="msg ok">${t("fx_nothing_open")}</p>` : ""}
+      ${fxPmPanel(studs, pmd)}
       <h3 id="fxp_h">${esc(t("Record a payment"))}</h3>${shown.length ? `<form id="fxp" class="row">${field("fxp_i", t("fx_invoice"), "", shown.map(i => [i.id, `${fxMon(i.period)} · ${i.student_name} · ${i.course_name ? i.course_name + " " + (i.batch_code || "") : (i.description || "")} · MVR ${i.balance}`]))}
       <label>${t("fx_amount_received")}<input id="fxp_a" type="number" min="1" step="1" inputmode="numeric" required></label>${field("fxp_m", t("fx_method"), "", ["cash", "bank_transfer", "other"].map(m => [m, t("fx_m_" + m)]))}
       <label>${t("date")}<input id="fxp_d" type="date" max="${mvToday()}" value="${mvToday()}"></label><label>${t("fx_reference")}<input id="fxp_r"></label><label>${t("fx_note")}<input id="fxp_n"></label><label>${t("fx_attach_slip")}<input id="fxp_f" type="file" accept="${FX_SLIP_ACCEPT}"><span class="hint">${t("fx_attach_slip_hint")}</span></label><label class="inl"><input id="fxp_t" type="checkbox" checked> ${t("fx_tell_student")}</label><button class="btn alt">${t("fx_record")}</button></form>` : `<p>${t("empty")}</p>`}</div>
       <div class="panel"><h2>${t("fx_payments")}</h2><p class="hint">${esc(t("Each payment shows the fee month it paid for, and the day it was paid."))}${f.batch || f.period || f.q ? " " + esc(t("Filtered as above.")) : ""}</p>${pays.slice(0, 100).map(p => `<div class="cl ${p.reversed_at ? "off" : ""}"><div><b>${esc(p.student_name)}</b> · ${mvr(p.amount_mvr)} · ${t("fx_m_" + p.method)}<br><span class="chip">${esc(t("For"))} ${esc(fxMon(p.period))}</span> ${p.course_name ? `<span class="hint">${esc(p.course_name)} ${esc(p.batch_code || "")}</span>` : ""}<br><span class="hint">${esc(t("Paid on"))} ${ltr(p.paid_on)} · ${ltr(p.receipt_no)} · ${ltr(p.invoice_number)}${p.reversed_at ? " · " + esc(p.reverse_reason || "") : ""}</span></div>
-      <div class="seg">${p.reversed_at ? tag(t("fx_reversed"), "bad") : `${p.slip_id ? `<button class="btn sm alt" data-do="fxView" data-id="${p.slip_id}" data-name="${esc(p.slip_file_name || "slip")}">${t("fx_view_slip")}</button>` : ""}<button class="btn sm" data-do="fxRcpt" data-id="${p.id}" data-no="${esc(p.receipt_no)}">${t("fx_receipt")}</button><button class="btn sm" data-do="fxRev" data-id="${p.id}">${t("fx_reverse")}</button>`}</div></div>`).join("") || `<p>${t("empty")}</p>`}</div>`;
+      <div class="seg">${p.reversed_at ? tag(t("fx_reversed"), "bad") : `${p.slip_id ? `<button class="btn sm alt" data-do="fxView" data-id="${p.slip_id}" data-name="${esc(p.slip_file_name || "slip")}">${t("fx_view_slip")}</button>` : ""}<button class="btn sm" data-do="fxRcpt" data-id="${p.id}" data-no="${esc(p.receipt_no)}">${t("fx_receipt")}</button>${p.invoice_kind === "monthly" && p.enrollment_id ? `<button class="btn sm alt" data-do="fxMove" data-id="${p.id}" data-m="${esc(p.period)}" data-n="${esc(p.student_name)}" data-a="${p.amount_mvr}">${esc(t("Move to another month"))}</button>` : ""}<button class="btn sm" data-do="fxRev" data-id="${p.id}">${t("fx_reverse")}</button>`}</div></div>`).join("") || `<p>${t("empty")}</p>`}</div>`;
   },
   async discounts() {
     const [ds, fams, en, st] = await Promise.all([api("/discounts"), api("/families"), api("/enrollments"), api("/users?role=student")]);

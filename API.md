@@ -456,3 +456,12 @@ Setting `waitlist_message_template` (Admissions). The batch is changed with the 
 
 ## v0.8.66: payment report over a range
 `GET /fees/payment-report` (and `.csv`, `.xlsx`, `.pdf`) also take `?from=YYYY-MM&to=YYYY-MM` (fee months, at most 36) or `?range=all`. The answer adds `months`, `mode` (month | range | all), `from`, `to`, `trimmed`, `by_month` (per month: the totals, plus other_* for hand-made invoices and all_*), and `by_student` (due, paid, balance, months, unpaid_months, courses). With a range, the `.xlsx` has the sheets Payments, By month and By student. `?month=` alone works as before.
+
+## v0.8.67: payments for other months (fees.py)
+| Method | Path | Who | Purpose |
+|---|---|---|---|
+| GET | /fees/pay-months | admin (fees) | `?student_id=` → enrolments, each with `months` (2 years back to 3 ahead): `state` none \| open \| paid \| waived, invoice_id, due, balance, before_start, future |
+| POST | /fees/pay-months | admin (fees) | Multipart or JSON: `enrollment_id`, `months` ("2026-09,2026-10"), method, paid_on, reference, note, notify, file; `amount_mvr` with one month only. Missing invoices made (no message), each month paid in full; all or nothing. Log `pay_months` |
+| POST | /payments/<id>/move | admin (fees) | `{month, reason}`: a monthly-fee payment moved to that month's invoice of the same enrolment (made if missing); receipt and date stay. Log `payment_move` |
+
+`GET /payments` adds `invoice_kind` and `enrollment_id`.
