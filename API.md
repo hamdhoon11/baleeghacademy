@@ -453,3 +453,6 @@ Changed: `GET /fees/status-grid` adds per student `months_late`, `owed_late`, `l
 | POST | /applications/<id>/contacted | admin (admissions) | `{to: applicant\|guardian}`: records contacted_at/by and contact_count; activity log `application_contacted` |
 
 Setting `waitlist_message_template` (Admissions). The batch is changed with the existing `PATCH /applications/<id> {course_id, batch_id}`.
+
+## v0.8.66: payment report over a range
+`GET /fees/payment-report` (and `.csv`, `.xlsx`, `.pdf`) also take `?from=YYYY-MM&to=YYYY-MM` (fee months, at most 36) or `?range=all`. The answer adds `months`, `mode` (month | range | all), `from`, `to`, `trimmed`, `by_month` (per month: the totals, plus other_* for hand-made invoices and all_*), and `by_student` (due, paid, balance, months, unpaid_months, courses). With a range, the `.xlsx` has the sheets Payments, By month and By student. `?month=` alone works as before.

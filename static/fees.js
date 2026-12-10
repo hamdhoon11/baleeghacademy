@@ -8,7 +8,14 @@ const fxMon = p => { const m = /^(\d{4})-(\d{2})$/.exec(p || ""); return m ? new
 const fxBadge = i => i.overdue ? tag(t("fx_st_overdue"), "bad") : i.partly_paid ? tag(t("fx_st_partial"), "warn")
   : tag(t("fx_st_" + i.status), {paid: "ok", waived: "ok", unpaid: "warn", slip_submitted: "warn"}[i.status] || "");
 const fxPrMonth = () => (S.fxf || {}).prm || fxMonth();
-const fxPrQuery = () => { const f = S.fxf || {}; return Object.entries({month: fxPrMonth(), course_id: f.prc, batch_id: f.prb, kind: f.prk, status: f.prs}).filter(([, v]) => v).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&"); };
+// v0.8.66: one month, a range of fee months (from / to), or all months
+const fxPrShift = (m, n) => { const d = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7) - 1 + n, 1)); return d.toISOString().slice(0, 7); };
+const fxPrPeriod = () => { const f = S.fxf || {}, mode = f.prmode || "month";
+  if (mode === "all") return {range: "all"};
+  if (mode === "range") { const to = f.prt || fxMonth(), from = f.prf || fxPrShift(to, -5); return {from, to}; }
+  return {month: fxPrMonth()}; };
+const fxPrName = () => { const p = fxPrPeriod(); return p.month || (p.range ? "all-months" : `${p.from}_to_${p.to}`); };
+const fxPrQuery = () => { const f = S.fxf || {}; return Object.entries({...fxPrPeriod(), course_id: f.prc, batch_id: f.prb, kind: f.prk, status: f.prs}).filter(([, v]) => v).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&"); };
 const fxPrTag = r => tag(t(r.status_label), {paid: "ok", waived: "ok", partial: "warn", unpaid: "bad", none: ""}[r.status] || "");
 const fxFile = ".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png";
 
@@ -298,13 +305,14 @@ DO.fxGridPdf = async () => {   // v0.8.54: the grid as shown (same batch, months
 };
 DO.fxRecClear = () => { S.fxRec = {batch: "", q: "", period: "", span: (S.fxRec || {}).span || (window.innerWidth < 600 ? 3 : 6)}; };
 DO.fxEmail = async d => { await api(`/invoices/${d.id}/reminders/email`, "POST", {}); flash(t("fx_email_sent"), true); };
-DO.fxPrCsv = async () => { const q = fxPrQuery(); await download("/fees/payment-report.csv?" + q, `payments-${fxPrMonth()}.csv`); return false; };
-DO.fxPrXlsx = async () => { const q = fxPrQuery(); await download("/fees/payment-report.xlsx?" + q, `payments-${fxPrMonth()}.xlsx`); return false; };
+DO.fxPrCsv = async () => { const q = fxPrQuery(); await download("/fees/payment-report.csv?" + q, `payments-${fxPrName()}.csv`); return false; };
+DO.fxPrXlsx = async () => { const q = fxPrQuery(); await download("/fees/payment-report.xlsx?" + q, `payments-${fxPrName()}.xlsx`); return false; };
+DO.fxPrOne = d => { S.fxf = {...(S.fxf || {}), prmode: "month", prm: d.m}; };   // a month of the range, on its own
 DO.fxPrHist = d => { S.fxf = {...(S.fxf || {}), hist: +d.id}; };
 DO.fxPrBack = () => { S.fxf = {...(S.fxf || {}), hist: null}; };
 DO.fxXlsx = async () => { const m = val("fxr_m") || fxMonth(); await download("/fees/report.xlsx?month=" + m, `fees-${m}.xlsx`); return false; };   // v0.8.38
 DO.fxPdf = async () => { const m = val("fxr_m") || fxMonth(); await fetchFile("/fees/report.pdf?month=" + m, {name: `fees-${m}.pdf`}); return false; };   // v0.8.48
-DO.fxPrPdf = async () => { await fetchFile("/fees/payment-report.pdf?" + fxPrQuery(), {name: `payments-${fxPrMonth()}.pdf`}); return false; };
+DO.fxPrPdf = async () => { await fetchFile("/fees/payment-report.pdf?" + fxPrQuery(), {name: `payments-${fxPrName()}.pdf`}); return false; };
 DO.fxRemPdf = async () => { await fetchFile("/fees/reminders.pdf", {name: "fees-due.pdf"}); return false; };
 DO.fxCsv = async () => { const m = val("fxr_m") || fxMonth(); await download("/fees/report.csv?month=" + m, `fees-${m}.csv`); return false; };
 
@@ -319,10 +327,10 @@ function fxHBars(list) {   // [label, collected, still to pay]
     + `${a ? `<i style="width:${(100 * a / max).toFixed(2)}%;background:${FX_C.paid}"></i>` : ""}${b ? `<i style="width:${(100 * b / max).toFixed(2)}%;background:${FX_C.owe}"></i>` : ""}</span>`
     + `<span class="hbv"><bdi dir="ltr">${(a + b).toLocaleString("en")}</bdi></span></div>`).join("")}</div>`;
 }
-function fxCols(list) {   // [month, collected, still to pay]
+function fxCols(list, label) {   // [month, collected, still to pay]; v0.8.66: label for screen readers
   const max = Math.max(1, ...list.map(([, a, b]) => a + b));
   const mon = p => { const [y, m] = p.split("-"); return new Date(Date.UTC(+y, +m - 1, 1)).toLocaleString("en", {month: "short", timeZone: "UTC"}) + " " + y.slice(2); };
-  return `<div class="cols" role="img" aria-label="${esc(t("Last 6 months"))}">${list.map(([p, a, b]) => `<div class="col" title="${esc(fxTip(mon(p), a, b))}"><span class="colt">`
+  return `<div class="cols" role="img" aria-label="${esc(label || t("Last 6 months"))}">${list.map(([p, a, b]) => `<div class="col" title="${esc(fxTip(mon(p), a, b))}"><span class="colt">`
     + `${b ? `<i style="height:${(100 * b / max).toFixed(2)}%;background:${FX_C.owe}"></i>` : ""}${a ? `<i style="height:${(100 * a / max).toFixed(2)}%;background:${FX_C.paid}"></i>` : ""}</span>`
     + `<span class="hint">${esc(mon(p))}</span></div>`).join("")}</div>`;
 }
@@ -508,16 +516,35 @@ const FX = {
     }
     const [r, courses, batches] = await Promise.all([api("/fees/payment-report?" + fxPrQuery()), api("/courses"), api("/batches")]);
     const T_ = r.totals, sel = (id, cur, opts) => `<select id="${id}"><option value="">${t("All")}</option>${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(cur || "") === String(v) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
-    mount(() => { const fm = $("#fxpr"); if (fm) fm.onsubmit = e => { e.preventDefault(); S.fxf = {...(S.fxf || {}), prm: val("fxp_m") || fxMonth(), prc: val("fxp_c"), prb: val("fxp_b"), prk: val("fxp_k"), prs: val("fxp_s")}; render(); }; });
-    return `<div class="panel"><form id="fxpr" class="rowflex row"><label>${t("fx_month")}<input id="fxp_m" type="month" value="${esc(r.month)}"></label>
+    const mode = f.prmode || "month", many = r.months.length > 1;
+    const keep = () => ({prm: $("#fxp_m") ? val("fxp_m") || fxMonth() : f.prm, prf: $("#fxp_f") ? val("fxp_f") : f.prf, prt: $("#fxp_t") ? val("fxp_t") : f.prt,
+                         prc: val("fxp_c"), prb: val("fxp_b"), prk: val("fxp_k"), prs: val("fxp_s")});
+    mount(() => {
+      const fm = $("#fxpr"); if (fm) fm.onsubmit = e => { e.preventDefault(); S.fxf = {...(S.fxf || {}), ...keep()}; render(); };
+      const md = $("#fxp_mode"); if (md) md.onchange = () => { S.fxf = {...(S.fxf || {}), ...keep(), prmode: md.value}; render(); };
+    });
+    const when = mode === "range" ? `<label>${t("From")}<input id="fxp_f" type="month" value="${esc(r.from)}" required></label><label>${t("To")}<input id="fxp_t" type="month" value="${esc(r.to)}" required></label>`
+      : mode === "all" ? "" : `<label>${t("fx_month")}<input id="fxp_m" type="month" value="${esc(r.month)}"></label>`;
+    const MONS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], mlab = m => `${t(MONS[+m.slice(5) - 1])} ${m.slice(0, 4)}`;
+    const bm = r.by_month || [], sum = k => bm.reduce((a, x) => a + (x[k] || 0), 0);
+    const rangePanels = !many ? "" : `<div class="panel"><h2>${esc(t("Month by month"))}</h2><p class="hint">${esc(t("By fee month: the month each fee is for. Tap a month to see it on its own."))}${r.trimmed ? " " + esc(t("Only the last 36 months are shown.")) : ""}</p>${fxLegend()}${fxCols(bm.map(x => [x.month, x.paid, x.balance]), t("Collected and outstanding, month by month"))}
+      <div class="scrollx mt1"><table class="nostack fxbm"><thead><tr><th>${t("fx_month")}</th><th>${t("Students")}</th><th>${t("Due")}</th><th>${t("Paid")}</th><th>${t("fx_balance")}</th><th>${t("Paid in full")}</th><th>${t("Not fully paid")}</th><th>${t("fx_other_invoices")}</th></tr></thead><tbody>`
+      + bm.map(x => `<tr><td><button type="button" class="linkbtn" data-do="fxPrOne" data-m="${esc(x.month)}">${esc(mlab(x.month))}</button></td><td>${x.students}</td><td>${mvr(x.due)}</td><td>${mvr(x.paid)}</td><td>${x.balance ? `<b>${mvr(x.balance)}</b>` : mvr(0)}</td><td>${x.paid_count}</td><td>${x.unpaid_count + x.partial_count ? tag(String(x.unpaid_count + x.partial_count), "bad") : "0"}</td><td>${x.other_invoices ? `${mvr(x.other_paid)} / ${mvr(x.other_due)}` : "–"}</td></tr>`).join("")
+      + `</tbody><tfoot><tr><th>${t("Total")}</th><td>${r.totals.students}</td><td>${mvr(sum("due"))}</td><td>${mvr(sum("paid"))}</td><td><b>${mvr(sum("balance"))}</b></td><td>${sum("paid_count")}</td><td>${sum("unpaid_count") + sum("partial_count")}</td><td>${mvr(sum("other_paid"))} / ${mvr(sum("other_due"))}</td></tr></tfoot></table></div></div>`
+      + `<div class="panel"><h2>${esc(t("By student over these months"))}</h2>${(r.by_student || []).length ? `<div class="scrollx"><table><thead><tr><th>${t("Student")}</th><th>${t("Months")}</th><th>${t("Due")}</th><th>${t("Paid")}</th><th>${t("fx_balance")}</th><th>${t("Months not fully paid")}</th><th></th></tr></thead><tbody>`
+      + r.by_student.map(x => `<tr><td>${esc(x.student_name)} ${x.walk_in ? tag(t("fx_not_in_portal")) : `<span class="hint">${esc(x.student_code || "")}</span>`}${x.courses.length ? `<br><span class="hint">${esc(x.courses.join(", "))}</span>` : ""}</td><td>${x.months}</td><td>${mvr(x.due)}</td><td>${mvr(x.paid)}</td><td>${x.balance ? `<b>${mvr(x.balance)}</b>` : mvr(0)}</td><td>${x.unpaid_months.map(m => ltr(m)).join(", ") || "–"}</td><td>${x.student_id ? `<button class="btn sm" data-do="fxPrHist" data-id="${x.student_id}">${t("History")}</button>` : ""}</td></tr>`).join("")
+      + `</tbody></table></div>` : `<p>${t("empty")}</p>`}</div>`;
+    return `<div class="panel"><form id="fxpr" class="rowflex row"><label>${t("Period")}<select id="fxp_mode">${[["month", t("One month")], ["range", t("From – to (range)")], ["all", t("All months")]].map(([v, l]) => `<option value="${v}" ${v === mode ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>${when}
       <label>${t("Course")}${sel("fxp_c", f.prc, courses.map(c => [c.id, c.name]))}</label><label>${t("Batch")}${sel("fxp_b", f.prb, batches.map(b => [b.id, (b.course_name || "") + " " + b.code]))}</label>
       <label>${t("Type")}${sel("fxp_k", f.prk, [["course", t("Course")], ["tuition", t("Tuition class")]])}</label>
       <label>${t("Status")}${sel("fxp_s", f.prs, [["paid", t("Paid")], ["partial", t("Partially Paid")], ["unpaid", t("Unpaid")], ["waived", t("Waived")], ["none", t("No invoice")]])}</label>
       <button class="btn">${t("fx_show")}</button><button type="button" class="btn alt" data-do="fxPrCsv">${t("fx_csv")}</button><button type="button" class="btn alt" data-do="fxPrXlsx">${t("Download Excel")}</button><button type="button" class="btn alt" data-do="fxPrPdf">${t("Download PDF")}</button></form></div>
+      ${many ? `<p class="hint">${esc(t("Fee months {a} to {b}").replace("{a}", mlab(r.from)).replace("{b}", mlab(r.to)))} · ${r.months.length} ${esc(t("months"))}</p>` : ""}
       <div class="stats">${[[t("Students"), T_.students, 0], [t("Due"), T_.due, 1], [t("fx_collected"), T_.paid, 1], [t("fx_outstanding"), T_.balance, 1]].map(([k, v, m]) => `<div class="stat"><b>${m ? mvr(v) : v}</b>${k}</div>`).join("")}</div>
-      <div class="panel">${r.rows.length ? `<table><thead><tr><th>${t("Student")}</th><th>${t("Course")}</th><th>${t("Batch")}</th><th>${t("Fee")}</th><th>${t("Status")}</th><th>${t("Paid")}</th><th>${t("fx_balance")}</th><th>${t("Payment dates")}</th><th></th></tr></thead><tbody>${r.rows.map(x => `<tr><td>${esc(x.student_name)} <span class="hint">${esc(x.student_code || "")}</span></td><td>${esc(x.course_name)}</td><td>${esc(x.batch_code)}</td><td>${mvr(x.monthly_fee_mvr)}</td><td>${fxPrTag(x)}</td><td>${mvr(x.paid_mvr)}</td><td>${mvr(x.balance_mvr)}</td><td>${x.payments.map(p => ltr(p.paid_on)).join(", ")}</td><td><button class="btn sm" data-do="fxPrHist" data-id="${x.student_id}">${t("History")}</button></td></tr>`).join("")}</tbody></table>` : `<p>${t("empty")}</p>`}</div>
-      <div class="panel"><h2>${t("fx_other_invoices")}</h2><p class="hint">${t("fx_other_invoices_hint")}</p>${(r.other_rows || []).length ? `<p>${t("Due")}: ${mvr(r.other_totals.due)} · ${t("fx_collected")}: ${mvr(r.other_totals.paid)} · ${t("fx_outstanding")}: ${mvr(r.other_totals.balance)}</p>
-        <div class="scrollx"><table><thead><tr><th>${t("Student")}</th><th>${t("fx_revenue_type")}</th><th>${t("fx_description")}</th><th>${t("Due")}</th><th>${t("Status")}</th><th>${t("Paid")}</th><th>${t("fx_balance")}</th><th>${t("Payment dates")}</th><th></th></tr></thead><tbody>${r.other_rows.map(x => `<tr><td>${esc(x.student_name)} ${x.walk_in ? tag(t("fx_not_in_portal")) : `<span class="hint">${esc(x.student_code || "")}</span>`}</td><td>${esc(x.revenue_type_name)}</td><td>${esc(x.description)}${x.course_name ? `<br><span class="hint">${esc(x.course_name)} ${esc(x.batch_code || "")}</span>` : ""}</td><td>${mvr(x.amount_due_mvr - x.waived_mvr)}</td><td>${fxPrTag(x)}</td><td>${mvr(x.paid_mvr)}</td><td>${mvr(x.balance_mvr)}</td><td>${x.payments.map(p => ltr(p.paid_on)).join(", ")}</td><td>${x.walk_in ? "" : `<button class="btn sm" data-do="fxPrHist" data-id="${x.student_id}">${t("History")}</button>`}</td></tr>`).join("")}</tbody></table></div>` : `<p>${t("empty")}</p>`}</div>`;
+      ${rangePanels}
+      <div class="panel">${many ? `<h2>${esc(t("Every fee, month by month"))} <span class="hint">(${r.rows.length})</span></h2>` : ""}${r.rows.length ? `<table><thead><tr><th>${t("Student")}</th><th>${t("Course")}</th><th>${t("Batch")}</th>${many ? `<th>${t("fx_month")}</th>` : ""}<th>${t("Fee")}</th><th>${t("Status")}</th><th>${t("Paid")}</th><th>${t("fx_balance")}</th><th>${t("Payment dates")}</th><th></th></tr></thead><tbody>${r.rows.map(x => `<tr><td>${esc(x.student_name)} <span class="hint">${esc(x.student_code || "")}</span></td><td>${esc(x.course_name)}</td><td>${esc(x.batch_code)}</td>${many ? `<td>${ltr(x.month)}</td>` : ""}<td>${mvr(x.monthly_fee_mvr)}</td><td>${fxPrTag(x)}</td><td>${mvr(x.paid_mvr)}</td><td>${mvr(x.balance_mvr)}</td><td>${x.payments.map(p => ltr(p.paid_on)).join(", ")}</td><td><button class="btn sm" data-do="fxPrHist" data-id="${x.student_id}">${t("History")}</button></td></tr>`).join("")}</tbody></table>` : `<p>${t("empty")}</p>`}</div>
+      <div class="panel"><h2>${t("fx_other_invoices")}</h2><p class="hint">${many ? esc(t("Invoices made by hand in these months.")) : t("fx_other_invoices_hint")}</p>${(r.other_rows || []).length ? `<p>${t("Due")}: ${mvr(r.other_totals.due)} · ${t("fx_collected")}: ${mvr(r.other_totals.paid)} · ${t("fx_outstanding")}: ${mvr(r.other_totals.balance)}</p>
+        <div class="scrollx"><table><thead><tr><th>${t("Student")}</th><th>${t("fx_revenue_type")}</th><th>${t("fx_description")}</th>${many ? `<th>${t("fx_month")}</th>` : ""}<th>${t("Due")}</th><th>${t("Status")}</th><th>${t("Paid")}</th><th>${t("fx_balance")}</th><th>${t("Payment dates")}</th><th></th></tr></thead><tbody>${r.other_rows.map(x => `<tr><td>${esc(x.student_name)} ${x.walk_in ? tag(t("fx_not_in_portal")) : `<span class="hint">${esc(x.student_code || "")}</span>`}</td><td>${esc(x.revenue_type_name)}</td><td>${esc(x.description)}${x.course_name ? `<br><span class="hint">${esc(x.course_name)} ${esc(x.batch_code || "")}</span>` : ""}</td>${many ? `<td>${ltr(x.month)}</td>` : ""}<td>${mvr(x.amount_due_mvr - x.waived_mvr)}</td><td>${fxPrTag(x)}</td><td>${mvr(x.paid_mvr)}</td><td>${mvr(x.balance_mvr)}</td><td>${x.payments.map(p => ltr(p.paid_on)).join(", ")}</td><td>${x.walk_in ? "" : `<button class="btn sm" data-do="fxPrHist" data-id="${x.student_id}">${t("History")}</button>`}</td></tr>`).join("")}</tbody></table></div>` : `<p>${t("empty")}</p>`}</div>`;
   },
   async report() {
     const m = (S.fxf || {}).rep || fxMonth();

@@ -621,3 +621,6 @@
 - applications.contacted_at/contacted_by/contact_count (dbx init_schema; removeperson PLAN NULLs contacted_by).
 - admin.js: views.admissions has S.apMode ("board" shows apBoard()); DO.apMode/apbWa/apbMove/apbXlsx/apbReview. Moving uses the existing PATCH. CSS .apb-g/.apb-t (phones: one block per cell).
 - Tests: test_v0865.py, e2e_v0865.py (wa.me answered locally by ctx.route). 618 unit tests pass.
+
+## Done: v0.8.66 (see CHANGES-v0.8.66.md)
+- payreports.py: period_of() (?month | ?from&to | ?range=all, MAX_MONTHS 36), build() sums build_month() per month (payments read once per month), by_month, by_student; to_xlsx_sheets(). fees.js: fxPrPeriod/fxPrName, Period select (#fxp_mode, #fxp_f, #fxp_t), DO.fxPrOne. Tests: test_v0866.py, e2e_v0866.py. 622 pass.
