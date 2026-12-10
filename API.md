@@ -465,3 +465,6 @@ Setting `waitlist_message_template` (Admissions). The batch is changed with the 
 | POST | /payments/<id>/move | admin (fees) | `{month, reason}`: a monthly-fee payment moved to that month's invoice of the same enrolment (made if missing); receipt and date stay. Log `payment_move` |
 
 `GET /payments` adds `invoice_kind` and `enrollment_id`.
+
+## v0.8.68
+`GET /finance/income-statement` (and `.xlsx`, `.pdf`, `/finance/registry.xlsx`) take `?basis=fee_month` (default: a payment counts in its invoice's fee month; registration fees in the month paid) or `?basis=paid` (the month paid). The answer has `basis`.

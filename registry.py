@@ -529,13 +529,23 @@ def register(app, c, today):
         if not re.match(r"^20\d\d$", y): raise ValueError("Year must look like 2026")
         return int(y)
 
-    def statement(year):
+    # v0.8.68: which month a payment counts in. fee_month (the default): the month the fee is for (April's fee paid in November counts in
+    # April); registration fees and other invoices without a fee month count in the month they were paid. paid: the day it was paid (cash).
+    FEE_MONTH = "CASE WHEN i.period LIKE '20__-__' THEN i.period ELSE SUBSTR(p.paid_on,1,7) END"
+
+    def basis_arg():
+        b = request.args.get("basis") or "fee_month"
+        if b not in ("fee_month", "paid"): raise ValueError("basis must be fee_month or paid")
+        return b
+
+    def statement(year, basis="fee_month"):
         t = today()
         last = 12 if year < t.year else t.month if year == t.year else 0
         months = [f"{year}-{m:02d}" for m in range(1, 13)]
         d1, d2 = f"{year}-01-01", f"{year}-12-31"
-        rev = rows("SELECT rt.id AS type_id, rt.name, rt.ledger_code AS code, SUBSTR(p.paid_on,1,7) AS m, SUM(p.amount_mvr) AS s FROM payments p JOIN invoices i ON i.id=p.invoice_id"
-                   + RT_JOIN + " WHERE p.reversed_at IS NULL AND i.status<>'void' AND p.paid_on BETWEEN ? AND ? GROUP BY rt.id, rt.name, rt.ledger_code, SUBSTR(p.paid_on,1,7)", (d1, d2))
+        mk = FEE_MONTH if basis == "fee_month" else "SUBSTR(p.paid_on,1,7)"
+        rev = rows(f"SELECT rt.id AS type_id, rt.name, rt.ledger_code AS code, {mk} AS m, SUM(p.amount_mvr) AS s FROM payments p JOIN invoices i ON i.id=p.invoice_id"
+                   + RT_JOIN + f" WHERE p.reversed_at IS NULL AND i.status<>'void' AND {mk} BETWEEN ? AND ? GROUP BY rt.id, rt.name, rt.ledger_code, {mk}", (months[0], months[-1]))
         types = {}
         for r in rev:
             x = types.setdefault(r["type_id"], {"code": r["code"], "name": r["name"] or "Other", "months": {m: 0 for m in months}})
@@ -574,20 +584,26 @@ def register(app, c, today):
               "profit": {m: R[m] - OP[m] for m in months},                      # the registry's "Actual Collected Profit"
               "if_all_paid": {m: R[m] + A[m] - OP[m] for m in months},          # the registry's "Budgeted Profit"
               "after_capital": {m: R[m] - OP[m] - CAP[m] for m in months}}
-        return {"year": year, "months": months, "months_shown": last, "revenue": revenue, "accrued": accrued,
+        if basis == "fee_month":   # money already received for months after this one (paid in advance) shows too
+            ahead = max([m for m in months if R[m]] + [None], key=lambda x: x or "")
+            if ahead and year == t.year and int(ahead[5:]) > last: last = int(ahead[5:])
+        return {"year": year, "basis": basis, "months": months, "months_shown": last, "revenue": revenue, "accrued": accrued,
                 "expenses": [x for x in allx if x["kind"] != "capital"], "capital": [x for x in allx if x["kind"] == "capital"],
                 "totals": {"revenue": R, "accrued": A, "operating": OP, "capital": CAP}, "pl": pl,
                 "year_totals": {k: tot(v) for k, v in pl.items()} | {"accrued": tot(A)},
-                "note": "Revenue = payments received, in the month they were paid (reversed payments and voided invoices left out). "
-                        "Accrued = fees for that month still to pay today. Capital spending (Cap-EX categories) is shown apart and is not part of the profit."}
+                "note": ("Revenue = payments received, counted in the fee month they were paid for (a fee for April paid in November counts in April); "
+                         "registration fees and other invoices without a fee month count in the month they were paid. " if basis == "fee_month" else
+                         "Revenue = payments received, counted in the month they were paid (cash). ")
+                        + "Reversed payments and voided invoices are left out. Accrued = fees for that month still to pay today. "
+                        "Capital spending (Cap-EX categories) is shown apart and is not part of the profit."}
 
     @app.get("/api/finance/income-statement")
     @auth("admin", perm="finance")
     def reg_statement():
-        try: y = year_arg()
+        try: y, b = year_arg(), basis_arg()
         except ValueError as x: return err(str(x))
         if "recurring" in app.extensions: app.extensions["recurring"]()
-        return jsonify(statement(y))
+        return jsonify(statement(y, b))
 
     def statement_sheet(wb, s, title=None):
         """The Monthly Report sheet: Code | Name | Jan..Dec | Total, with SUM formulas for the totals (so it keeps working when edited)."""
@@ -595,7 +611,8 @@ def register(app, c, today):
         from openpyxl.utils import get_column_letter as L
         ws = wb.create_sheet("Monthly Report")
         head_fill, bold = PatternFill("solid", fgColor=X.HEAD_FILL), Font(bold=True)
-        ws["B2"] = title or f"Income Statement Report {s['year']}"; ws["B2"].font = Font(bold=True, size=13)
+        ws["B2"] = title or f"Income Statement Report {s['year']}" + (" (revenue by fee month)" if s.get("basis") == "fee_month" else " (revenue by date paid)")
+        ws["B2"].font = Font(bold=True, size=13)
         M = s["months"]; first, lastc = 4, 4 + len(M) - 1; totc = lastc + 1
         def header(r, label):
             for j, v in enumerate(["Code", label] + MONTHS + ["Total"], 2):
@@ -643,10 +660,10 @@ def register(app, c, today):
     @auth("admin", perm="finance")
     def reg_statement_xlsx():
         from openpyxl import Workbook
-        try: y = year_arg()
+        try: y, b = year_arg(), basis_arg()
         except ValueError as x: return err(str(x))
         wb = Workbook(); wb.remove(wb.active)
-        statement_sheet(wb, statement(y))
+        statement_sheet(wb, statement(y, b))
         out = io.BytesIO(); wb.save(out)
         audit("export_income_statement_xlsx", "report", None, str(y)); db().commit()
         return X.send_xlsx(out.getvalue(), f"income-statement-{y}")
@@ -655,9 +672,9 @@ def register(app, c, today):
     @auth("admin", perm="finance")
     def reg_statement_pdf():
         import reportpdf as R
-        try: y = year_arg()
+        try: y, b = year_arg(), basis_arg()
         except ValueError as x: return err(str(x))
-        s = statement(y)
+        s = statement(y, b)
         n = s["months_shown"] or 12
         ms = s["months"][:n]
         head = ["Code", "Item"] + [MONTHS[int(m[5:]) - 1] for m in ms] + ["Total"]
@@ -673,7 +690,7 @@ def register(app, c, today):
                                                                   tr("", "Budgeted profit (if all fees were paid)", s["pl"]["if_all_paid"]), tr("", "After capital spending", s["pl"]["after_capital"])], w),
                   ("note", s["note"])]
         audit("export_income_statement_pdf", "report", None, str(y)); db().commit()
-        return app.extensions["pdf"](f"Income statement {y}", blocks, f"income-statement-{y}", subtitle=f"January to {MONTHS_LONG[n - 1]} {y} · amounts in MVR")
+        return app.extensions["pdf"](f"Income statement {y}", blocks, f"income-statement-{y}", subtitle=f"January to {MONTHS_LONG[n - 1]} {y} · " + ("revenue by fee month" if b == "fee_month" else "revenue by date paid") + " · amounts in MVR")
 
     # ======================= the whole registry workbook, made from the portal =======================
     @app.get("/api/finance/registry.xlsx")
@@ -682,7 +699,7 @@ def register(app, c, today):
         from openpyxl import Workbook
         from openpyxl.styles import Font, PatternFill
         from openpyxl.utils import get_column_letter as L
-        try: y = year_arg()
+        try: y, b = year_arg(), basis_arg()
         except ValueError as x: return err(str(x))
         wb = Workbook(); wb.remove(wb.active)
         hf = PatternFill("solid", fgColor=X.HEAD_FILL)
@@ -731,7 +748,7 @@ def register(app, c, today):
         if etab:
             ws.cell(row=len(etab) + 3, column=12, value="Total").font = Font(bold=True)
             ws.cell(row=len(etab) + 3, column=13, value=f"=SUM(M3:M{len(etab) + 2})").font = Font(bold=True)
-        statement_sheet(wb, statement(y))
+        statement_sheet(wb, statement(y, b))
         grid = app.extensions.get("fee_grid_sheets")
         if grid: grid(wb, y)
         out = io.BytesIO(); wb.save(out)

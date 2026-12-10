@@ -76,6 +76,10 @@ try:
             tbl = pg.locator("table.is").inner_text()
             check("Registration fees" in tbl and "Advance Payment" in tbl and "Capital spending" in tbl.title() or "CAPITAL" in tbl.upper(), f"Income statement lists revenue codes and capital apart ({w})")
             check("Collected profit" in tbl, f"Income statement has the profit line ({w})")
+            check(pg.input_value("#fis_b") == "fee_month", f"Income statement counts by fee month by default ({w})")   # v0.8.68
+            pg.select_option("#fis_b", "paid"); pg.wait_for_selector("text=by date paid")
+            check("by date paid" in pg.locator("table.is").inner_text().lower(), f"Switch to date paid ({w})")
+            pg.select_option("#fis_b", "fee_month"); pg.wait_for_selector("text=by fee month")
             with pg.expect_download() as dl: pg.click("[data-do=fisGet][data-x=xlsx]")
             check(dl.value.suggested_filename == "income-statement-2026.xlsx" or dl.value.suggested_filename.startswith("income-statement"), f"Income statement Excel ({w})")
             with pg.expect_download() as dl: pg.click("[data-do=fisReg]")
