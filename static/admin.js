@@ -663,30 +663,33 @@ function fnExpImport() {   // v0.8.64: the Expense Registry (the whole workbook 
 // v0.8.64: the registry's Monthly Report, made from the portal
 async function fnStatementPanel() {
   S.fis = S.fis || {year: +mvToday().slice(0, 4)};
+  S.fis.basis = S.fis.basis || "fee_month";   // v0.8.68: revenue in the month the fee is for (default), or the day it was paid
   let s;
-  try { s = await api("/finance/income-statement?year=" + S.fis.year); } catch (x) { return `<div class="panel"><h2>${t("Income statement")}</h2><p class="msg err">${esc(x.message)}</p></div>`; }
+  try { s = await api(`/finance/income-statement?year=${S.fis.year}&basis=${S.fis.basis}`); } catch (x) { return `<div class="panel"><h2>${t("Income statement")}</h2><p class="msg err">${esc(x.message)}</p></div>`; }
   const n = s.months_shown || 12, ms = s.months.slice(0, n), MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const sum = o => ms.reduce((a, m) => a + (o[m] || 0), 0);
   const td = v => `<td class="${v < 0 ? "neg" : ""}">${v ? fmtNum(v) : "–"}</td>`;
   const line = (code, name, o, cls = "") => `<tr class="${cls}"><th scope="row">${code ? `<span class="code">${esc(code)}</span>` : ""}${esc(name)}</th>${ms.map(m => td(o[m])).join("")}${td(sum(o))}</tr>`;
   const sec = name => `<tr class="sec"><th scope="row" colspan="${ms.length + 2}">${esc(t(name))}</th></tr>`;
-  const body = sec("Revenue (money received)") + s.revenue.map(x => line(x.code, x.name, x.months)).join("") + line("", t("Total revenue"), s.totals.revenue, "tot")
+  const body = sec(s.basis === "paid" ? "Revenue (money received, by date paid)" : "Revenue (money received, by fee month)") + s.revenue.map(x => line(x.code, x.name, x.months)).join("") + line("", t("Total revenue"), s.totals.revenue, "tot")
     + sec("Fees for the month still to pay (accrued)") + (s.accrued.length ? s.accrued.map(x => line("", x.name, x.months)).join("") : "") + line("", t("Total accrued"), s.totals.accrued, "tot")
     + sec("Expenses") + s.expenses.map(x => line(x.code, x.name, x.months)).join("") + line("", t("Total expenses"), s.totals.operating, "tot")
     + (s.capital.length ? sec("Capital spending (Cap-EX)") + s.capital.map(x => line(x.code, x.name, x.months)).join("") + line("", t("Total capital spending"), s.totals.capital, "tot") : "")
     + sec("Profit & Loss") + line("", t("Collected profit (revenue − expenses)"), s.pl.profit, "tot") + line("", t("Budgeted profit (if all fees were paid)"), s.pl.if_all_paid)
     + (s.capital.length ? line("", t("After capital spending"), s.pl.after_capital) : "");
   const years = []; for (let y = +mvToday().slice(0, 4); y >= 2025; y--) years.push(y);
-  mount(() => { const el = $("#fis_y"); if (el) el.onchange = () => { S.fis = {year: +el.value}; render(); }; });
+  mount(() => { const el = $("#fis_y"); if (el) el.onchange = () => { S.fis = {...S.fis, year: +el.value}; render(); };
+    const bs = $("#fis_b"); if (bs) bs.onchange = () => { S.fis = {...S.fis, basis: bs.value}; render(); }; });
   const yt = s.year_totals;
   return `<div class="panel"><h2>${t("Income statement")}</h2><p class="hint">${esc(t("The registry's Monthly Report, made from the portal's payments, invoices and expenses."))}</p>`
     + `<div class="rowflex row"><label>${t("Year")}<select id="fis_y">${years.map(y => `<option ${y === S.fis.year ? "selected" : ""}>${y}</option>`).join("")}</select></label>`
+    + `<label>${t("Count money in")}<select id="fis_b"><option value="fee_month" ${S.fis.basis === "fee_month" ? "selected" : ""}>${esc(t("The month the fee is for"))}</option><option value="paid" ${S.fis.basis === "paid" ? "selected" : ""}>${esc(t("The month it was paid"))}</option></select></label>`
     + `<span class="seg"><button type="button" class="btn sm alt" data-do="fisGet" data-x="xlsx">${t("Download Excel")}</button><button type="button" class="btn sm alt" data-do="fisGet" data-x="pdf">${t("Download PDF")}</button><button type="button" class="btn sm" data-do="fisReg">${t("Download the registry (Excel)")}</button></span></div>`
     + `<div class="stats"><div class="stat"><b>${fnMoney(yt.collected)}</b>${esc(t("Revenue"))}</div><div class="stat"><b>${fnMoney(yt.operating)}</b>${esc(t("Expenses"))}</div><div class="stat"><b>${fnMoney(yt.profit)}</b>${esc(t(yt.profit < 0 ? "Net loss" : "Collected profit"))}</div><div class="stat"><b>${fnMoney(yt.accrued)}</b>${esc(t("Fees still to pay"))}</div>${yt.capital ? `<div class="stat"><b>${fnMoney(yt.capital)}</b>${esc(t("Capital spending"))}</div>` : ""}</div>`
     + `<div class="scrollx"><table class="is nostack"><thead><tr><th>${esc(t("MVR"))}</th>${ms.map(m => `<th>${MON[+m.slice(5) - 1]}</th>`).join("")}<th>${t("Total")}</th></tr></thead><tbody>${body}</tbody></table></div><p class="hint">${esc(s.note)}</p></div>`;
 }
-DO.fisGet = async d => { await fetchFile(`/finance/income-statement.${d.x}?year=${S.fis.year}`, {name: `income-statement-${S.fis.year}.${d.x}`}); return false; };
-DO.fisReg = async () => { await fetchFile(`/finance/registry.xlsx?year=${S.fis.year}`, {name: `registry-${S.fis.year}.xlsx`}); return false; };
+DO.fisGet = async d => { await fetchFile(`/finance/income-statement.${d.x}?year=${S.fis.year}&basis=${S.fis.basis}`, {name: `income-statement-${S.fis.year}.${d.x}`}); return false; };
+DO.fisReg = async () => { await fetchFile(`/finance/registry.xlsx?year=${S.fis.year}&basis=${S.fis.basis}`, {name: `registry-${S.fis.year}.xlsx`}); return false; };
 DO.fnCatRename = async d => { const n = await ui.ask(t("Rename"), {label: t("Category name"), value: d.name, required: true, maxlength: 80, okText: t("save")}); if (!n || n === d.name) return false; await api("/expense-categories/" + d.id, "PATCH", {name: n}); };
 DO.fnCatDel = async d => { if (!await ui.confirm(t("Delete this category?"), {danger: true, details: [d.name || ""]})) return false; await api("/expense-categories/" + d.id, "DELETE"); };
 

@@ -628,3 +628,6 @@
 ## Done: v0.8.67 (see CHANGES-v0.8.67.md)
 - fees.py: invoice_for_month(), GET/POST /api/fees/pay-months, POST /api/payments/<id>/move; make_invoice(..., tell=False). fees.js: fxPmPanel/fxPmWire, DO.fxMove. Tests: test_v0867.py, e2e_v0867.py. 627 pass.
 - Known: tests/e2e_v0852.py fails on main too (it expects September in the grid's last 3 months; the clock has moved on).
+
+## Done: v0.8.68 (see CHANGES-v0.8.68.md)
+- registry.statement(year, basis): revenue by fee month by default (FEE_MONTH SQL), ?basis=paid for cash. admin.js #fis_b. test_v0868.py. 630 pass.
