@@ -181,8 +181,9 @@ def register(app, c):
         if i and i["student_id"] and i["status"] == "unpaid" and int(i["amount_due_mvr"] or 0) > 0:
             c.notify([i["student_id"]], "invoice_new", "New invoice", f"{i['description']}: {i['amount_due_mvr']} MVR, due {i['due_date']}", f"fees:{iid}", f"invoice:{iid}")
 
-    def make_invoice(e, period, first, user_id):
-        """e: row with eid, student_id, bid, code, cid, cname, level, fee. Returns the new invoice id, or None when one already exists."""
+    def make_invoice(e, period, first, user_id, tell=True):
+        """e: row with eid, student_id, bid, code, cid, cname, level, fee. Returns the new invoice id, or None when one already exists.
+        v0.8.67: tell=False for an invoice made to be paid at once (Pay for months, Move payment): no "new invoice to pay" message."""
         disc, note = discount_for(e["eid"], e["student_id"], e["fee"])
         cur = db().execute(
             "INSERT INTO invoices(enrollment_id,student_id,course_id,batch_id,period,description,amount_mvr,discount_mvr,amount_due_mvr,due_date,status,discount_note,created_by,created_at) "
@@ -191,7 +192,7 @@ def register(app, c):
              due_date_for(period, first), note, user_id, stamp()))
         if not cur.rowcount: return None
         P.recompute(cur.lastrowid)   # a fully discounted invoice becomes 'waived' here
-        tell_invoice(cur.lastrowid)
+        if tell: tell_invoice(cur.lastrowid)
         return cur.lastrowid
 
     ENR_SQL = ("SELECT e.id AS eid, e.student_id, e.enrolled_at, e.status AS estatus, b.id AS bid, b.code, c.id AS cid, c.name AS cname, c.level, "
@@ -1033,6 +1034,139 @@ def register(app, c):
             raise
         return jsonify(payments=out, invoices=[get_invoice(i["id"]) for i in invs], total_mvr=sum(p["amount_mvr"] for p in out), warnings=warn), 201
 
+    # ---------- v0.8.67: money paid now for other months (months with no invoice yet included); moving a payment to its real month ----------
+    def shift_month(p, n):
+        k = int(p[:4]) * 12 + int(p[5:7]) - 1 + n
+        return f"{k // 12:04d}-{k % 12 + 1:02d}"
+
+    def month_window():
+        cur = month_of(today())
+        return shift_month(cur, -23), shift_month(cur, 3)   # two years back, three months ahead (advance payments)
+
+    def month_invoice(eid, month):
+        return one("SELECT id, status FROM invoices WHERE enrollment_id=? AND period=? AND status<>'void' ORDER BY id LIMIT 1", (eid, month))
+
+    def invoice_for_month(eid, month, user_id):
+        """The enrolment's invoice for that fee month: the existing one, or a new one (made without a 'new invoice' message). -> (invoice, made) or raises ValueError."""
+        lo, hi = month_window()
+        if not PERIOD.match(month or ""): raise ValueError("Choose fee months like 2026-09")
+        if not lo <= month <= hi: raise ValueError(f"{month}: choose a month between {lo} and {hi}")
+        ex = month_invoice(eid, month)
+        if ex: return get_invoice(ex["id"]), False
+        if one("SELECT 1 x FROM invoices WHERE enrollment_id=? AND period=? AND status='void'", (eid, month)):
+            raise ValueError(f"{month}: this month's invoice was voided. Record it from Fees > New invoice instead")
+        e = one(ENR_SQL + " WHERE e.id=?", (eid,))
+        if not e: raise ValueError("Enrolment not found")
+        if e["fee"] <= 0: raise ValueError("This course has no monthly fee")
+        iid = make_invoice(e, month, False, user_id, tell=False)
+        if not iid: raise ValueError(f"{month}: could not make the invoice")
+        audit_c("invoice_create_for_payment", "invoice", iid, f"{month} for {e['sname']} ({e['cname']} {e['code']}), made to record a payment")
+        return get_invoice(iid), True
+
+    @app.get("/api/fees/pay-months")
+    @auth("admin", perm="fees")
+    def pay_months_get():
+        """?student_id= -> the student's enrolments with each fee month of the last 2 years and the next 3 months: paid / waived / open
+        (with its balance) / none (no invoice yet: Pay for months makes it). Months before the start date are shown as well, because many
+        students attended before they were added to the portal."""
+        try: sid = int(request.args.get("student_id") or 0)
+        except ValueError: return err("student_id must be a number")
+        st = one("SELECT u.id, u.full_name, s.student_code FROM users u LEFT JOIN students s ON s.user_id=u.id WHERE u.id=? AND u.role='student'", (sid,))
+        if not st: return err("Student not found", 404)
+        lo, hi = month_window(); cur = month_of(today())
+        out = []
+        for e in rows(ENR_SQL + " WHERE e.student_id=? AND e.status<>'waitlist' ORDER BY e.id", (sid,)):
+            invs = {r["period"]: r for r in rows("SELECT id, period, status, amount_due_mvr-waived_mvr AS due, paid_mvr AS paid, amount_due_mvr-waived_mvr-paid_mvr AS balance "
+                                               "FROM invoices WHERE enrollment_id=? AND kind='monthly' AND status<>'void' ORDER BY id", (e["eid"],)) if r["period"] not in ("REG-FEE",)}
+            start = min([enrolled_month(e["enrolled_at"]), cur] + [p for p in invs if PERIOD.match(p)])
+            due0 = max(0, e["fee"] - discount_for(e["eid"], e["student_id"], e["fee"])[0])   # what a new invoice would ask for
+            m, months = max(lo, shift_month(start, -6)), []
+            while m <= hi:
+                r = invs.get(m)
+                state = ("none" if not r else "waived" if r["status"] == "waived" else "paid" if r["balance"] <= 0 else "open")
+                months.append({"month": m, "state": state, "invoice_id": r["id"] if r else None, "number": inv_no({"id": r["id"], "period": m}) if r else None,
+                               "due": r["due"] if r else due0, "paid": r["paid"] if r else 0, "balance": max(0, r["balance"]) if r else due0,
+                               "before_start": m < enrolled_month(e["enrolled_at"]), "future": m > cur})
+                m = shift_month(m, 1)
+            out.append({"enrollment_id": e["eid"], "course": e["cname"] + (f" {e['level']}" if e["level"] else ""), "batch": e["code"], "status": e["estatus"],
+                        "fee": e["fee"], "start_month": enrolled_month(e["enrolled_at"]), "months": months})
+        return jsonify(student=st, enrolments=out, this_month=cur)
+
+    @app.post("/api/fees/pay-months")
+    @auth("admin", perm="fees")
+    def pay_months_post():
+        """One payment that covered several fee months of one enrolment. Multipart (optional `file`, the slip) or JSON:
+        enrollment_id, months ("2026-09,2026-10"), method, paid_on, reference, note, notify; amount_mvr only with a single month (a part payment).
+        A month with no invoice gets one (no 'new invoice' message), then every month is paid in full, as Mark paid does, in one step:
+        if any month cannot be paid, nothing is saved."""
+        d = request.form.to_dict() if request.form else body()
+        try: eid = int(d.get("enrollment_id") or 0)
+        except (TypeError, ValueError): return err("Choose the course and batch")
+        if not one("SELECT 1 x FROM enrollments WHERE id=? AND status<>'waitlist'", (eid,)): return err("Enrolment not found", 404)
+        raw = d.get("months") or ""
+        months = sorted({m.strip() for m in (raw if isinstance(raw, list) else str(raw).split(",")) if m.strip()})
+        if not months: return err("Tick the months this payment was for")
+        if len(months) > 24: return err("Choose at most 24 months at a time")
+        method = d.get("method") or "bank_transfer"
+        if method not in ("bank_transfer", "cash", "other"): return err("Choose how it was paid: bank transfer, cash or other")
+        amount = str(d.get("amount_mvr") or "").strip() or None
+        if amount and len(months) > 1: return err("With several months each is paid in full; leave the amount empty")
+        pd, e_ = paid_date(d)
+        if e_: return e_
+        made, invs = [], []
+        try:
+            for m in months:
+                inv, new = invoice_for_month(eid, m, g.user["id"])
+                if new: made.append(m)
+                if inv["status"] not in OPEN or inv["balance"] <= 0:
+                    raise ValueError(f"{fxmon(m)} is already {'waived' if inv['status'] == 'waived' else 'paid'} ({inv['number']})")
+                invs.append(inv)
+        except ValueError as x:
+            db().rollback(); return err(str(x), 409)
+        slip, e_ = take_slip()
+        if e_: db().rollback(); return e_
+        try:
+            out, warn = record_paid(invs, amount, method, pd, d, slip)
+            audit_c("pay_months", "enrollment", eid, f"{', '.join(months)}: {sum(p['amount_mvr'] for p in out)} MVR {method}, paid {pd.isoformat()}"
+                    + (f"; invoices made for {', '.join(made)}" if made else ""))
+            db().commit()
+        except pay.PayError as x:
+            db().rollback(); drop_slip(slip); return money_err(x)
+        except Exception:
+            db().rollback(); drop_slip(slip); raise
+        return jsonify(payments=out, invoices=[get_invoice(i["id"]) for i in invs], made=made, total_mvr=sum(p["amount_mvr"] for p in out), warnings=warn), 201
+
+    @app.post("/api/payments/<int:pid>/move")
+    @auth("admin", perm="fees")
+    def pay_move(pid):
+        """A payment recorded on the wrong fee month (for example on November, but it was for September) is moved to that month's invoice of the
+        same enrolment, made if missing. The receipt number, amount and date paid stay; both invoices are worked out again. Needs a reason."""
+        d = body()
+        p = one("SELECT p.*, i.enrollment_id, i.period, i.kind FROM payments p JOIN invoices i ON i.id=p.invoice_id WHERE p.id=?", (pid,))
+        if not p: return err("Payment not found", 404)
+        if p["reversed_at"]: return err("A reversed payment cannot be moved", 409)
+        if p["kind"] != "monthly" or not p["enrollment_id"]: return err("Only a monthly fee payment can be moved to another month", 409)
+        reason = " ".join(str(d.get("reason") or "").split())[:200]
+        if len(reason) < 3: return err("Write why it is moved (at least 3 letters)")
+        month = str(d.get("month") or "").strip()
+        if month == p["period"]: return err("It is already on that month")
+        try: inv, new = invoice_for_month(p["enrollment_id"], month, g.user["id"])
+        except ValueError as x: db().rollback(); return err(str(x), 409)
+        if inv["status"] not in OPEN or inv["balance"] < p["amount_mvr"]:
+            db().rollback()
+            return err(f"{fxmon(month)} has only MVR {max(inv['balance'], 0)} left to pay, less than this payment (MVR {p['amount_mvr']})" if inv["status"] in OPEN
+                       else f"{fxmon(month)} is already {inv['status']} ({inv['number']})", 409)
+        db().execute("UPDATE payments SET invoice_id=? WHERE id=?", (inv["id"], pid))
+        if p["slip_id"]: db().execute("UPDATE payment_slips SET invoice_id=? WHERE id=?", (inv["id"], p["slip_id"]))
+        P.recompute(p["invoice_id"]); P.recompute(inv["id"])
+        audit_c("payment_move", "payment", pid, f"{p['receipt_no']} MVR {p['amount_mvr']}: {p['period']} -> {month}" + (" (invoice made)" if new else "") + f". {reason}",
+                old=p["period"], new=month)
+        db().commit()
+        return jsonify(ok=True, payment_id=pid, from_month=p["period"], to_month=month, invoice=get_invoice(inv["id"]), old_invoice=get_invoice(p["invoice_id"]), made=new)
+
+    def fxmon(m):
+        return f"{MONTHS[int(m[5:7]) - 1]} {m[:4]}" if PERIOD.match(m or "") else m
+
     @app.get("/api/fees/status-grid")
     @auth("admin", perm="fees")
     def fee_grid():
@@ -1228,7 +1362,7 @@ def register(app, c):
             w.append("i.period=?"); a.append(request.args["period"])
         if request.args.get("q"):
             w.append("LOWER(COALESCE(u.full_name, i.customer_name, '')) LIKE ?"); a.append("%" + request.args["q"].strip().lower()[:60] + "%")
-        sql = ("SELECT p.*, i.period, i.description, i.batch_id, COALESCE(u.full_name, i.customer_name) AS student_name, s.file_name AS slip_file_name, rt.name AS revenue_type_name, "
+        sql = ("SELECT p.*, i.period, i.description, i.batch_id, i.kind AS invoice_kind, i.enrollment_id, COALESCE(u.full_name, i.customer_name) AS student_name, s.file_name AS slip_file_name, rt.name AS revenue_type_name, "
                "c.name AS course_name, b.code AS batch_code, st.student_code "
                "FROM payments p JOIN invoices i ON i.id=p.invoice_id LEFT JOIN users u ON u.id=p.student_id" + RT_JOIN +
                " LEFT JOIN courses c ON c.id=i.course_id LEFT JOIN batches b ON b.id=i.batch_id LEFT JOIN students st ON st.user_id=p.student_id"

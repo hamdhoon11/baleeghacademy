@@ -1214,5 +1214,7 @@
   "po_manage": "Manage post",
   "Fee comments": "Fee comments",
   "full": "full",
-  "months": "months"
+  "months": "months",
+  "month": "month",
+  "started {m}": "started {m}"
 }
