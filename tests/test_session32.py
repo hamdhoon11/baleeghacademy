@@ -42,6 +42,16 @@ OPEN = {
  ("GET", "/api/posts/<int:pid>/files/<int:fid>"): ALL, ("GET", "/api/posts/<int:pid>/seen"): AT, ("GET", "/api/posts/<int:pid>/comments"): ALL,
  ("POST", "/api/posts/<int:pid>/comments"): ALL, ("DELETE", "/api/posts/<int:pid>/comments/<int:cid>"): ALL,
  ("GET", "/api/my/todo"): ALL,   # v0.8.63: each person's own to-do list
+ # v0.8.70: Office. Admins need the "office" area; every teacher has it and sees only their own chats and tasks (checked inside office.py,
+ # tests/test_v0870.py). Superadmin-only steps (approve, delete a document) are checked inside too.
+ ("GET", "/api/office/summary"): AT, ("GET", "/api/office/people"): AT, ("GET", "/api/office/threads"): AT, ("POST", "/api/office/threads"): AT,
+ ("DELETE", "/api/office/threads/<int:tid>/members/<int:uid>"): AT, ("POST", "/api/office/threads/<int:tid>/mute"): AT,
+ ("GET", "/api/office/threads/<int:tid>/messages"): AT, ("POST", "/api/office/threads/<int:tid>/messages"): AT, ("PATCH", "/api/office/messages/<int:mid>"): AT,
+ ("DELETE", "/api/office/messages/<int:mid>"): AT, ("GET", "/api/office/docs"): AT, ("GET", "/api/office/docs/<int:did>"): AT,
+ ("GET", "/api/office/docs/<int:did>/file"): AT, ("PATCH", "/api/office/docs/<int:did>"): AT, ("GET", "/api/office/tasks"): AT,
+ ("GET", "/api/office/tasks/<int:tid>"): AT, ("POST", "/api/office/tasks/<int:tid>/status"): AT, ("POST", "/api/office/tasks/<int:tid>/comments"): AT,
+ # v0.8.70: phone pop-ups: everyone signed in manages their own devices
+ ("GET", "/api/push/key"): ALL, ("POST", "/api/push/subscribe"): ALL, ("POST", "/api/push/unsubscribe"): ALL, ("POST", "/api/push/test"): ALL,
 }
 # admin-only routes with no permission area: each checks inside the route, and test_03 / test_04 prove it.
 NO_AREA = {("GET", "/api/admin/dashboard"), ("GET", "/api/dashboard"), ("GET", "/api/admin/todo"), ("GET", "/api/users"), ("POST", "/api/whatsapp/prepare"), ("POST", "/api/whatsapp/sent"),
@@ -54,7 +64,7 @@ AREA = [("/api/applications", "admissions"), ("/api/announcements", "classroom")
         ("/api/invoices", "fees"), ("/api/payments", "fees"), ("/api/slips", "fees"), ("/api/revenue-types", "fees"), ("/api/students", "fees"), ("/api/earnings", "finance"), ("/api/expense", "finance"), ("/api/finance", "finance"), ("/api/recurring-expenses", "finance"),
         ("/api/enrollments/<int:eid>/void-open-invoices", "fees"), ("/api/enrollment", "enrollments"), ("/api/import/enrolments", "enrollments"), ("/api/import/courses", "courses"), ("/api/import/batches", "batches"), ("/api/import/expenses", "finance"), ("/api/import/revenue", "fees"), ("/api/import", "people"),
         ("/api/settings", "settings"), ("/api/admin/storage", "settings"), ("/api/admin/reset-data", "settings"), ("/api/password-help", "people"), ("/api/notifications", "settings"), ("/api/student-information", "student_information"), ("/api/teacher-information", "teacher_information"),
-        ("/api/staff", "staff_room"), ("/api/interest", "admissions"), ("/api/substitutions", "batches"), ("/api/users", "people"), ("/api/courses", "courses"), ("/api/batches", "batches")]
+        ("/api/staff", "staff_room"), ("/api/office", "office"), ("/api/interest", "admissions"), ("/api/substitutions", "batches"), ("/api/users", "people"), ("/api/courses", "courses"), ("/api/batches", "batches")]
 PUBLIC = {"/api/public/logo",   # v0.8.48: the logo shows on the sign-in page, before anyone signs in
           "/manifest.webmanifest", "/apple-touch-icon.png",   # v0.8.59: installable app; phones read these before anyone signs in (name and icon only)
           "/", "/<path:filename>", "/api/auth/login", "/api/auth/forgot", "/api/cron/generate-invoices", "/api/cron/reminders", "/api/health", "/api/public/apply",
@@ -140,7 +150,7 @@ class S32(unittest.TestCase):
             "expense-categories": i["exp_cat"], "expenses": i["expense"], "families": i["family"], "invoices": i["invoice"], "materials": i["material"], "notifications": 1, "payments": i["payment"],
             "recordings": i["recording"], "slips": i["slip"], "student-information": W["s1"][0], "submissions": i["submission"], "substitutions": 1, "teacher-information": W["t1"][0],
             "tutorial-submissions": i["tut_sub"], "tutorials": i["tutorial"], "users": W["s1"][0], "student-history": W["s1"][0], "members": W["s1"][0], "students": W["s1"][0], "recurring-expenses": 1, "revenue-types": 1, "accounts": W["s1"][0],
-            "messages": 1, "folders": 1, "files": 1, "interest": 1, "posts": 1, "comments": 1})   # v0.8.58: Teachers' room (an id that does not exist: refusals come first, allowed calls 404)
+            "messages": 1, "folders": 1, "files": 1, "interest": 1, "posts": 1, "comments": 1, "docs": 1, "threads": 1, "tasks": 1})   # v0.8.70: Office   # v0.8.58: Teachers' room (an id that does not exist: refusals come first, allowed calls 404)
         cls.P = {"none": {}, "admin": W["A"], "lim": W["H_lim"], "t1": W["H_t1"], "t2": W["H_t2"], "t3": W["H_t3"], "s1": W["H_s1"], "s2": W["H_s2"], "sw": W["H_sw"]}
         cls.ROLE = {"admin": "admin", "lim": "admin", "t1": "teacher", "t2": "teacher", "t3": "teacher", "s1": "student", "s2": "student", "sw": "student"}
 

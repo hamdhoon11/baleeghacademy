@@ -561,6 +561,7 @@ const IC = {
   my_information: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/>',
   interest: '<path d="M9 5h11M9 12h11M9 19h11"/><circle cx="4.5" cy="5" r="1.5"/><circle cx="4.5" cy="12" r="1.5"/><circle cx="4.5" cy="19" r="1.5"/>',
   staff_room: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8M8 13h5"/>',
+  office: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18M11 13v2h2v-2"/>',   // v0.8.70: Office
   posts: '<path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1z"/><path d="M15 9a3 3 0 0 1 0 6M18 6a7 7 0 0 1 0 12"/>',   // v0.8.63: Notice board
   my_earnings: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
@@ -576,7 +577,7 @@ const IC = {
 };
 const icon = k => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${IC[k] || IC.dot}</svg>`;
 // The admin menu has 14 entries, so it is grouped. Tabs and their order still come from the server (ROLE_TABS).
-const NAV_GROUP = {dashboard: "nav_overview", posts: "nav_overview", admissions: "nav_overview", interest: "nav_overview", courses: "nav_teaching", batches: "nav_teaching", timetable: "nav_teaching", classroom: "nav_teaching", tutorials: "nav_teaching", staff_room: "nav_teaching",
+const NAV_GROUP = {dashboard: "nav_overview", office: "nav_overview", posts: "nav_overview", admissions: "nav_overview", interest: "nav_overview", courses: "nav_teaching", batches: "nav_teaching", timetable: "nav_teaching", classroom: "nav_teaching", tutorials: "nav_teaching", staff_room: "nav_teaching",
   people: "nav_people", student_information: "nav_people", teacher_information: "nav_people", enrollments: "nav_people", online: "nav_people", fees: "nav_money", finance: "nav_money", settings: "nav_system", audit: "nav_system"};
 const BAR_SLOTS = 4;   // tabs shown in the phone's bottom bar; the rest sit behind "More"
 // Session 9: which tabs a role wants in the phone bar. Only the bar changes; the computer sidebar and the More sheet keep the server order.
@@ -819,6 +820,7 @@ function loadBadges(force) {
         if (tl.includes("fees") && "slips_pending" in d) n.fees = d.slips_pending;   // only admins with the Fees area get this number
         if (tl.includes("people") && "password_help" in d) n.people = d.password_help;   // v0.8.35: "Forgot password" requests waiting
       }
+      if (tl.includes("office")) n.office = (await api("/office/summary")).badge;   // v0.8.70: unread messages, my open tasks, approvals waiting
       if (S.user.role === "student" && tl.includes("assignments")) { const h = await api("/my/home"); n.assignments = h.todo_count ?? (h.todo || []).length; }   // v0.8.35: the real count, not the first few
     } catch (_) { /* badges are extras: a failure leaves them hidden */ }
     BADGE.n = n; BADGE.at = Date.now(); BADGE.loading = null; applyBadges();
@@ -1016,5 +1018,6 @@ window.addEventListener("DOMContentLoaded", () => loadText().then(() => api("/pu
 <script src="staffroom.js"></script>
 <script src="posts.js"></script>
 <script src="interest.js"></script>
+<script src="office.js"></script>
 </body>
 </html>

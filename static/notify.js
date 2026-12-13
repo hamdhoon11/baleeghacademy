@@ -54,6 +54,7 @@
     if (tab === "assignments" && id) extra.aid = id;
     if (tab === "people" && id) extra.eu = id;   // v0.8.35: password help request: open that person
     if (tab === "posts" && id) extra.post = id;   // v0.8.63: the Notice board opens at that post
+    if (tab === "office" && raw) S.ofl = raw;      // v0.8.70: office:c12 = conversation 12, office:t5 = task 5
     if (tab === "fees" && id) { S.fxhl = id; if (S.user.role === "admin") S.fxt = "slips"; }
     if (tab === "classroom" && id) {
       if (S.user.role === "teacher" && (S.mine || []).some(b => b.id === id)) { S.sb = id; sessionStorage.setItem("sb", id); }
@@ -107,8 +108,12 @@
       p.innerHTML = head +
         `<div class="row"><button class="btn alt" id="nra">${esc(t("Mark all as read"))}</button><label class="inl" style="margin:0"><input type="checkbox" id="nonly" style="width:auto"${onlyNew ? " checked" : ""}> ${esc(t("n_only_new"))}</label></div>` +
         (admin ? `<div class="row"><button class="btn alt" id="nan">${esc(t("Send announcement"))}</button><button class="btn alt" id="nrm">${esc(t("Reminders"))}</button><button class="btn alt" id="nwa">${esc(t("WhatsApp"))}</button></div>` : "") +
+        `<div id="npush" class="row"></div>` +   // v0.8.70: pop-ups on this phone, for everyone (office.js PUSH)
         `<div id="nl">${j.items.length ? itemsHtml(j.items) : `<p class="hint">${esc(t(onlyNew ? "no_unread" : "Nothing here yet."))}</p>`}</div>` +
         (j.items.length === 20 ? `<p><button class="btn alt" id="nmore">${esc(t("Older"))}</button></p>` : "");
+      if (window.PUSH) PUSH.html().then(h => { const el = $("#npush"); if (!el) return; el.innerHTML = h;
+        el.querySelectorAll("[data-do]").forEach(b => b.onclick = async e => { e.preventDefault(); e.stopPropagation(); b.disabled = true;
+          try { await DO[b.dataset.do](b.dataset, b); } catch (x) { flash(x.message); } el.innerHTML = await PUSH.html(); }); });
       $("#nra").onclick = async () => { await api("/notifications/read-all", "POST"); panel(); };
       $("#nonly").onchange = e => { onlyNew = e.target.checked; panel(); };
       if (admin) { $("#nan").onclick = announceForm; $("#nrm").onclick = remindersPanel; $("#nwa").onclick = waForm; }
@@ -211,7 +216,8 @@
     };
   }
 
-  window.bellRefresh = refreshCount;   // v0.8.63: the Notice board calls this after marking posts read
+  window.bellRefresh = refreshCount;
+  window.openNoteLink = l => openLink(l);   // v0.8.70: a tapped phone pop-up opens the same place as the bell would   // v0.8.63: the Notice board calls this after marking posts read
   window.initBell = function () {
     const b = $("#bell"); if (!b) return;
     b.onclick = panel; refreshCount();

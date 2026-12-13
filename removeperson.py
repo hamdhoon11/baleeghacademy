@@ -51,6 +51,13 @@ PLAN = {
     ("teacher_earnings", "calculated_by"): NULL, ("teacher_earnings", "approved_by"): NULL,
     ("teacher_payments", "recorded_by"): NULL, ("teacher_payments", "voided_by"): NULL, ("tutorial_submissions", "graded_by"): NULL,
     ("wa_log", "sent_by"): NULL, ("fee_notes", "updated_by"): NULL, ("applications", "contacted_by"): NULL, ("users", "account_changed_by"): NULL,
+    # v0.8.70 Office: their memberships, read marks and phones go; what they wrote, sent and did stays as an office record (without the name);
+    # tasks they gave move to the admin who removes them; tasks given to them stay, with nobody assigned (reassign them in Office -> Tasks)
+    ("office_members", "user_id"): DELETE, ("office_reads", "user_id"): DELETE, ("push_subs", "user_id"): DELETE,
+    ("office_tasks", "created_by"): OWNER,
+    ("office_threads", "created_by"): NULL, ("office_members", "added_by"): NULL, ("office_messages", "user_id"): NULL, ("office_messages", "deleted_by"): NULL,
+    ("office_docs", "uploaded_by"): NULL, ("office_docs", "deleted_by"): NULL, ("office_tasks", "assigned_to"): NULL, ("office_tasks", "decided_by"): NULL,
+    ("office_task_events", "user_id"): NULL,
 }
 # columns without a database reference that still hold the person's id
 EXTRA_DELETE = (("login_events", "user_id"),)
@@ -60,7 +67,8 @@ LABELS = {"enrollments": "Enrolments", "attendance": "Attendance marks", "submis
           "tutorial_submissions": "Tutorial answers", "enrollment_events": "Transfers and withdrawals", "family_members": "Family membership",
           "notifications": "Notifications", "wa_log": "WhatsApp log entries", "password_help": "Password requests",
           "staff_messages": "Teachers' room messages", "post_reads": "Notice board posts marked as read", "post_comments": "Notice board comments", "substitutions": "Classes booked to cover as a substitute",
-          "discounts": "Recurring discounts on their enrolments", "login_events": "Sign-in history"}
+          "discounts": "Recurring discounts on their enrolments", "login_events": "Sign-in history",
+          "office_members": "Office conversations they were in", "office_reads": "Office read marks", "push_subs": "Phones with pop-up notifications on"}
 FILES = (("submissions", "student_id", "file"), ("tutorial_submissions", "student_id", "file"), ("staff_messages", "user_id", "file"))
 
 
@@ -137,7 +145,7 @@ def remove(conn, uid, actor_id):
         elif act == NULL: run(None, f"UPDATE {t} SET {col}=NULL WHERE {col}=?", (uid,))
         elif act == OWNER: run(None, f"UPDATE {t} SET {col}=? WHERE {col}=?", (actor_id, uid))
     # the person's own records; children before parents (attendance/submissions before enrolments, enrolments last)
-    order = ("notifications", "wa_log", "password_help", "staff_messages", "post_reads", "post_comments", "attendance", "submissions", "tutorial_submissions",
+    order = ("notifications", "wa_log", "password_help", "office_members", "office_reads", "push_subs", "staff_messages", "post_reads", "post_comments", "attendance", "submissions", "tutorial_submissions",
              "enrollment_events", "family_members", "substitutions", "enrollments", "students", "teachers")
     cols = {t: c for (t, c), a in PLAN.items() if a == DELETE}
     for t in order:
