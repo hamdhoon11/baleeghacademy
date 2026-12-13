@@ -10,12 +10,15 @@ How it works:
   Home Screen (Share -> Add to Home Screen), then the switch turned on inside that app. Apple allows nothing else.
 - Keys (VAPID): VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY from the environment if set, otherwise made once and kept in the settings table under a
   hidden name (never shown or edited on the Settings screen). Changing keys makes every device turn the switch on again.
+- Urgent (v0.8.70, Office): the pop-up stays on screen until tapped, vibrates, is never folded into an earlier one, and is sent with
+  "Urgency: high" so the push service delivers it at once even when the phone saves battery. No website can override Do Not Disturb by
+  itself: it gets through only where the person let the portal through (Office -> "Let urgent alerts through Do Not Disturb").
 - A device the push service says is gone (404/410) is deleted. A device that fails 5 times in a row is deleted too.
 
   GET  /api/push/key            everyone signed in   {enabled, public_key, devices}
   POST /api/push/subscribe      {endpoint, keys:{p256dh, auth}, device}
   POST /api/push/unsubscribe    {endpoint}
-  POST /api/push/test           send "Notifications are on" to my own devices
+  POST /api/push/test           send "Notifications are on" to my own devices; {urgent: true} sends an urgent test (to check Do Not Disturb)
 """
 import base64, json, os, concurrent.futures as cf
 from urllib.parse import quote
@@ -47,7 +50,8 @@ def real_send(sub, payload, keys, subject):
         return "fail"
     try:
         webpush(subscription_info={"endpoint": sub["endpoint"], "keys": {"p256dh": sub["p256dh"], "auth": sub["auth"]}},
-                data=json.dumps(payload), vapid_private_key=keys["private"], vapid_claims={"sub": subject}, ttl=86400, timeout=6)
+                data=json.dumps(payload), vapid_private_key=keys["private"], vapid_claims={"sub": subject}, ttl=86400, timeout=6,
+                headers={"Urgency": "high" if payload.get("urgent") else "normal"})
         return "ok"
     except WebPushException as x:
         code = getattr(getattr(x, "response", None), "status_code", None)
@@ -89,11 +93,11 @@ def register(app, c):
         return "mailto:" + mail if mail and "@" in mail else "https://baleegh.academy"
 
     # ---------- queue during a request, send after a good answer ----------
-    def queue(user_ids, title, body=None, link=None, tag=None):
+    def queue(user_ids, title, body=None, link=None, tag=None, urgent=False):
         """Called by ns.notify and by Office. Outside a request (scripts) nothing is queued."""
         try: q = g.setdefault("_push_q", [])
         except RuntimeError: return
-        q.append((list(dict.fromkeys(u for u in user_ids if u)), str(title)[:120], (str(body)[:240] if body else ""), link, tag))
+        q.append((list(dict.fromkeys(u for u in user_ids if u)), str(title)[:120], (str(body)[:240] if body else ""), link, tag, bool(urgent)))
 
     def flush(q):
         if not q or not on(): return 0
@@ -103,12 +107,12 @@ def register(app, c):
         if not subs: return 0
         k, subj, send = keys(), subject(), app.extensions["push_sender"]
         jobs = []
-        for uids, title, body, link, tag in q:
+        for uids, title, body, link, tag, urgent in q:
             tab = (link or "").split(":")[0]
             url = (f"/?n={quote(link, safe=':')}#{tab}" if ":" in (link or "") else "/#" + tab) if tab else "/"   # the page opens the item itself
             for s in subs:
                 if s["user_id"] in uids:
-                    jobs.append((s, {"title": title, "body": body, "url": url, "link": link or "", "tag": tag or ""}))
+                    jobs.append((s, {"title": title, "body": body, "url": url, "link": link or "", "tag": tag or "", "urgent": urgent}))
         if app.extensions.get("push_sent") is not None:
             app.extensions["push_sent"].extend({"user_id": s["user_id"], **p} for s, p in jobs)
         results = []
@@ -173,5 +177,8 @@ def register(app, c):
     @auth()
     def push_test():
         if not one("SELECT 1 AS x FROM push_subs WHERE user_id=?", (g.user["id"],)): return err("Notifications are not turned on on any of your devices", 409)
-        queue([g.user["id"]], "Notifications are on", "You will see messages, tasks and approvals here.", "", "test")
+        if (request.get_json(silent=True) or {}).get("urgent"):
+            queue([g.user["id"]], "URGENT · Test alert", "If you see this while Do Not Disturb is on, urgent alerts reach you.", "", "test-urgent", urgent=True)
+        else:
+            queue([g.user["id"]], "Notifications are on", "You will see messages, tasks and approvals here.", "", "test")
         return jsonify(ok=True)

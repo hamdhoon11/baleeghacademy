@@ -20,6 +20,10 @@ Tasks
   - An admin can also send an approval REQUEST straight to the superadmin (for example a purchase); the superadmin approves or declines it.
   - Comments and documents can be added to a task; every step is kept on the task's history and in the activity log.
   - Everyone involved gets a bell notification, which also pops up on their phone when they have turned that on (push.py).
+Urgent alerts (v0.8.70)
+  - The superadmin, and the admins and teachers the superadmin allows (users.can_send_urgent, Office -> Urgent alerts), can send a chat message
+    or give a task "as an urgent alert". It reaches every member, muted or not, as a bell notification and a pop-up that stays on screen.
+    It goes through Do Not Disturb only on phones where the person let the portal through; the Office shows each person how.
 Who
   - Admins need the "office" area. Teachers need no area; they only ever see what they were added to or given.
 """
@@ -83,6 +87,15 @@ def register(app, c):
         uid = uid or me()
         if t["kind"] == "admins": return g.user["role"] == "admin" if uid == me() else uid in member_ids(t)
         return bool(one("SELECT 1 AS x FROM office_members WHERE thread_id=? AND user_id=? AND removed_at IS NULL", (t["id"], uid)))
+
+    def can_urgent(uid=None):
+        uid = uid or me()
+        if uid == me() and sup(): return True
+        u = one("SELECT role,is_active,can_send_urgent FROM users WHERE id=?", (uid,))
+        return bool(u and u["is_active"] and u["role"] in ("admin", "teacher") and u["can_send_urgent"]) or (uid != me() and uid in super_list())
+
+    def is_urgent(d):
+        return d.get("urgent") in (True, 1, "1", "true", "on")
 
     def can_see(t): return is_member(t) or sup()
     def can_post(t): return is_member(t) and not t["archived_at"]
@@ -207,7 +220,8 @@ def register(app, c):
         open_mine = one(f"SELECT COUNT(*) AS n FROM office_tasks WHERE assigned_to=? AND status IN ('open','in_progress','returned')", (uid,))["n"]
         waiting = one("SELECT COUNT(*) AS n FROM office_tasks WHERE status='submitted'")["n"] if sup() else 0
         unread = unread_total(uid, admin)
-        return jsonify(unread_messages=unread, my_open_tasks=open_mine, approvals_waiting=waiting, badge=unread + open_mine + waiting, is_super=sup())
+        return jsonify(unread_messages=unread, my_open_tasks=open_mine, approvals_waiting=waiting, badge=unread + open_mine + waiting, is_super=sup(),
+                       can_urgent=can_urgent())
 
     @app.get("/api/office/people")
     @OFF
@@ -356,7 +370,7 @@ def register(app, c):
         return jsonify(ok=True)
 
     # ---------------- messages ----------------
-    MQ = ("SELECT m.id,m.thread_id,m.user_id,m.kind,m.body,m.doc_id,m.task_id,m.reply_to,m.edited_at,m.deleted_at,m.created_at,u.full_name AS author,u.role AS author_role,"
+    MQ = ("SELECT m.id,m.thread_id,m.user_id,m.kind,m.body,m.doc_id,m.task_id,m.urgent,m.reply_to,m.edited_at,m.deleted_at,m.created_at,u.full_name AS author,u.role AS author_role,"
           "r.body AS reply_body,r.deleted_at AS reply_deleted,ru.full_name AS reply_author,k.task_no,k.title AS task_title,k.status AS task_status "
           "FROM office_messages m LEFT JOIN users u ON u.id=m.user_id LEFT JOIN office_messages r ON r.id=m.reply_to LEFT JOIN users ru ON ru.id=r.user_id "
           "LEFT JOIN office_tasks k ON k.id=m.task_id")
@@ -364,6 +378,7 @@ def register(app, c):
     def msg_shape(m, supers):
         x = dict(m)
         x["mine"] = m["user_id"] == me() and m["kind"] == "text"
+        x["urgent"] = bool(m["urgent"])
         x["can_edit"] = x["mine"] and not m["deleted_at"]
         x["can_delete"] = m["kind"] == "text" and not m["deleted_at"] and (x["mine"] or sup())
         x["author_super"] = m["user_id"] in supers
@@ -413,12 +428,14 @@ def register(app, c):
             try: reply = int(d["reply_to"])
             except (TypeError, ValueError): return err("Reply not found", 404)
             if not one("SELECT id FROM office_messages WHERE id=? AND thread_id=? AND deleted_at IS NULL", (reply, tid)): return err("The message you replied to was removed", 404)
+        urgent = is_urgent(d)
+        if urgent and not can_urgent(): return err("Only the superadmin and the people they allow can send urgent alerts", 403)
         did = no = title = None
         if f and f.filename:
             try: did, no, title, _ = new_doc(f, d.get("doc_title"), thread_id=tid)
             except ValueError as x: return err(str(x))
-        mid = db().execute("INSERT INTO office_messages(thread_id,user_id,kind,body,doc_id,reply_to,created_at) VALUES(?,?,'text',?,?,?,?)",
-                           (tid, me(), text or None, did, reply, now())).lastrowid
+        mid = db().execute("INSERT INTO office_messages(thread_id,user_id,kind,body,doc_id,reply_to,urgent,created_at) VALUES(?,?,'text',?,?,?,?,?)",
+                           (tid, me(), text or None, did, reply, 1 if urgent else 0, now())).lastrowid
         db().execute("UPDATE office_threads SET last_message_at=? WHERE id=?", (now(), tid))
         set_read(tid, me(), last_id=mid)
         muted = {r["user_id"] for r in rows("SELECT user_id FROM office_reads WHERE thread_id=? AND muted=1", (tid,))}
@@ -426,9 +443,12 @@ def register(app, c):
         head = g.user["full_name"] + ("" if t["kind"] == "direct" else " · " + thread_name(t))
         line = text or ""
         if did: line = (line + "\n" if line else "") + f"📎 {no} {title}"
-        if getattr(c, "push_now", None): c.push_now(to, head, line[:200], f"office:c{tid}", f"office-c{tid}")
+        if urgent:   # everyone in the conversation, muted or not; kept in the bell too
+            c.notify([u for u in member_ids(t) if u != me()], "office", "URGENT · " + head, line[:300], f"office:c{tid}", urgent=True)
+            audit("office_urgent_message", "office_thread", tid, f"{thread_name(t)}: {line[:200]}")
+        elif getattr(c, "push_now", None): c.push_now(to, head, line[:200], f"office:c{tid}", f"office-c{tid}")
         db().commit()
-        return jsonify(id=mid, doc_id=did, doc_no=no), 201
+        return jsonify(id=mid, doc_id=did, doc_no=no, urgent=urgent), 201
 
     @app.patch("/api/office/messages/<int:mid>")
     @OFF
@@ -579,8 +599,8 @@ def register(app, c):
         db().execute("INSERT INTO office_task_events(task_id,user_id,kind,note,doc_id,at) VALUES(?,?,?,?,?,?)", (tid, me(), kind, (note or None) and str(note)[:MAX_BODY], doc_id, now()))
         db().execute("UPDATE office_tasks SET updated_at=? WHERE id=?", (now(), tid))
 
-    def tell(uids, title, body, tid):
-        c.notify([u for u in uids if u and u != me()], "office", title, body, f"office:t{tid}")
+    def tell(uids, title, body, tid, urgent=False):
+        c.notify([u for u in uids if u and u != me()], "office", ("URGENT · " if urgent else "") + title, body, f"office:t{tid}", urgent=urgent)
 
     def task_or_404(tid):
         k = one(TQ + " WHERE k.id=?", (tid,))
@@ -650,25 +670,28 @@ def register(app, c):
         v, m = fields(d, True)
         if m: return err(m)
         if kind == "request": v["assigned_to"], v["needs_approval"] = None, 1
+        urgent = is_urgent(d)
+        if urgent and not can_urgent(): return err("Only the superadmin and the people they allow can send urgent alerts", 403)
         thread = None
         if d.get("thread_id"):
             thread = thread_or_404(int(d["thread_id"])) if str(d["thread_id"]).isdigit() else None
             if not thread or not can_post(thread): return err("Conversation not found", 404)
         no = f"TSK-{idcodes.next_number(db(), 'office_task'):04d}"
         status = "submitted" if kind == "request" else "open"
-        tid = db().execute("INSERT INTO office_tasks(task_no,kind,title,description,assigned_to,created_by,priority,due_date,needs_approval,status,thread_id,submitted_at,created_at,updated_at) "
-                           "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                           (no, kind, v["title"], v["description"], v["assigned_to"], me(), v["priority"], v["due_date"], v["needs_approval"], status,
+        tid = db().execute("INSERT INTO office_tasks(task_no,kind,title,description,assigned_to,created_by,priority,due_date,needs_approval,urgent,status,thread_id,submitted_at,created_at,updated_at) "
+                           "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                           (no, kind, v["title"], v["description"], v["assigned_to"], me(), v["priority"], v["due_date"], v["needs_approval"], 1 if urgent else 0, status,
                             thread["id"] if thread else None, now() if kind == "request" else None, now(), now())).lastrowid
+        if urgent: audit("office_urgent_task", "office_task", tid, f"{no} {v['title']}")
         event(tid, "created", v["description"])
         if kind == "request":
             audit("office_request_create", "office_task", tid, f"{no} {v['title']}")
-            tell(super_list(), f"Approval needed: {v['title']}", f"{no} from {g.user['full_name']}", tid)
+            tell(super_list(), f"Approval needed: {v['title']}", f"{no} from {g.user['full_name']}", tid, urgent)
         else:
             who = person(v["assigned_to"])["full_name"]
             audit("office_task_create", "office_task", tid, f"{no} {v['title']} -> {who}" + (f", due {v['due_date']}" if v["due_date"] else ""))
             tell([v["assigned_to"]], f"New task from {g.user['full_name']}: {v['title']}",
-                 f"{no}" + (f" · due {v['due_date']}" if v["due_date"] else "") + (f" · {v['priority']}" if v["priority"] in ("high", "urgent") else ""), tid)
+                 f"{no}" + (f" · due {v['due_date']}" if v["due_date"] else "") + (f" · {v['priority']}" if v["priority"] in ("high", "urgent") else ""), tid, urgent)
         if thread: system_msg(thread["id"], f"{g.user['full_name']} created {'approval request' if kind == 'request' else 'task'} {no}: {v['title']}", task_id=tid)
         db().commit()
         return jsonify(id=tid, task_no=no), 201
@@ -778,6 +801,36 @@ def register(app, c):
         tell(who, f"{g.user['full_name']} on {k['task_no']}", (text or f"📎 {no} {title}")[:200], tid)
         db().commit()
         return jsonify(ok=True, doc_id=did, doc_no=no), 201
+
+    # ---------------- urgent alert senders (superadmin) ----------------
+    @app.get("/api/office/urgent-senders")
+    @ADM
+    def of_urgent_list():
+        if not sup(): return err("Only the superadmin decides who can send urgent alerts", 403)
+        supers = set(super_list())
+        ps = [dict(u) for u in rows("SELECT id,full_name,role,permissions,can_send_urgent FROM users WHERE role IN ('admin','teacher') AND is_active=1 ORDER BY role, full_name")
+              if u["role"] == "teacher" or c.has_perm(u, "office")]
+        return jsonify(people=[{"id": p["id"], "full_name": p["full_name"], "role": p["role"], "is_super": p["id"] in supers,
+                                "allowed": p["id"] in supers or bool(p["can_send_urgent"])} for p in ps])
+
+    @app.post("/api/office/urgent-senders")
+    @ADM
+    def of_urgent_set():
+        if not sup(): return err("Only the superadmin decides who can send urgent alerts", 403)
+        d = request.get_json(silent=True) or {}
+        try: uid = int(d.get("user_id"))
+        except (TypeError, ValueError): return err("Choose a person")
+        u = reachable(uid)
+        if not u: return err("This person cannot use the Office", 404)
+        if uid in super_list(): return err("The superadmin can always send urgent alerts", 409)
+        on = 1 if is_urgent({"urgent": d.get("allowed")}) else 0
+        old = one("SELECT can_send_urgent FROM users WHERE id=?", (uid,))["can_send_urgent"]
+        if int(old or 0) == on: return jsonify(ok=True, changed=False)
+        db().execute("UPDATE users SET can_send_urgent=? WHERE id=?", (on, uid))
+        audit("office_urgent_allow" if on else "office_urgent_disallow", "user", uid, u["full_name"], old=old, new=on)
+        if on: c.notify([uid], "office", "You can now send urgent alerts", "In the Office, tick \"Urgent alert\" on a message or a task. Use it only when it cannot wait.", "office")
+        db().commit()
+        return jsonify(ok=True, changed=True)
 
     # ---------------- activity (admins) ----------------
     @app.get("/api/office/activity")

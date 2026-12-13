@@ -79,12 +79,40 @@ const PUSH = (() => {
       no: "This browser cannot show pop-up notifications."}[st];
     const btn = st === "on" ? `<button type="button" class="btn sm alt" data-do="pushOff">${esc(t("Turn off on this device"))}</button><button type="button" class="btn sm alt" data-do="pushTest">${esc(t("Send a test"))}</button>`
       : st === "off" ? `<button type="button" class="btn sm" data-do="pushOn">${esc(t("Turn on phone notifications"))}</button>` : "";
-    return `<div class="ofpush">${st === "on" ? tag(t("On"), "ok") : ""}<span class="hint">${esc(t(txt))}</span>${btn}</div>`;
+    const dnd = st === "on" || st === "off" ? `<button type="button" class="btn sm alt" data-do="pushDnd">${esc(t("Let urgent alerts through Do Not Disturb"))}</button>` : "";
+    return `<div class="ofpush">${st === "on" ? tag(t("On"), "ok") : ""}<span class="hint">${esc(t(txt))}</span>${btn}${dnd}</div>`;
   }
   return {state, turnOn, turnOff, refresh, forget, html, supported};
 })();
 DO.pushOn = async () => { try { await PUSH.turnOn(); flash(t("Notifications are on. A test message was sent."), true); } catch (x) { flash(x.message, false); } };
 DO.pushOff = async () => { await PUSH.turnOff(); flash(t("Pop-up notifications are off on this device."), true); };
+// v0.8.70: no website can override Do Not Disturb by itself; each person lets the portal through once, on each phone. Steps for this device.
+const PUSH_DND = () => {
+  const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const samsung = /SamsungBrowser|SM-[A-Z0-9]/.test(ua), android = /Android/.test(ua), mac = /Macintosh/.test(ua) && !ios, win = /Windows/.test(ua);
+  const app = (S.info && S.info.academy_name) || t("app"), installed = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  const steps = ios ? [
+      t("Open Settings → Focus → Do Not Disturb."), t("Under Allow Notifications, tap Apps, then Add."),
+      t("Choose {app} (the portal's Home Screen icon) and tap Done.").replace("{app}", app),
+      t("Do the same for any other Focus you use (Sleep, Work), if you want urgent alerts there too.")]
+    : samsung ? [t("Open Settings → Notifications → Do not disturb."), t("Tap App notifications (or Apps), then Add apps."),
+      installed ? t("Choose {app} and turn it on.").replace("{app}", app) : t("Choose the browser you use for the portal (for example Chrome). Better: install the portal first (Install app in the menu), then choose {app}.").replace("{app}", app)]
+    : android ? [t("Open Settings → Notifications → Do Not Disturb (on some phones: Settings → Sound → Do Not Disturb)."), t("Tap Apps, then Add apps."),
+      installed ? t("Choose {app} and allow all its notifications.").replace("{app}", app) : t("Choose the browser you use for the portal (for example Chrome). Better: install the portal first (Install app in the menu), then choose {app}.").replace("{app}", app)]
+    : mac ? [t("Open System Settings → Focus → Do Not Disturb."), t("Under Allowed Notifications, add your browser (or the installed portal app).")]
+    : win ? [t("Open Settings → System → Notifications → Do not disturb (or Focus) → Set priority notifications."), t("Under Apps, add your browser (or the installed portal app).")]
+    : [t("In your device's Do Not Disturb settings, allow notifications from this browser or the installed portal app.")];
+  return `<p class="hint">${esc(t("No website can switch off Do Not Disturb by itself, but you can let the portal through on this device, once. After that, the portal's pop-ups reach you during Do Not Disturb, and urgent alerts also stay on screen until you tap them. You can undo it whenever you like."))}</p>`
+    + `<ol>${steps.map(x => `<li>${esc(x)}</li>`).join("")}</ol>`
+    + `<p class="hint">${esc(t("Then turn on Do Not Disturb and press the button below. If the test pops up, you are ready."))}</p>`
+    + `<p><button type="button" class="btn" id="pushUrgentTest">${esc(t("Send me an urgent test"))}</button></p>`;
+};
+DO.pushDnd = async () => {
+  const p = ui.show(t("Let urgent alerts through Do Not Disturb"), PUSH_DND());
+  setTimeout(() => { const b = document.getElementById("pushUrgentTest"); if (b) b.onclick = async () => {
+    b.disabled = true; try { await api("/push/test", "POST", {urgent: true}); b.textContent = t("Sent. Check your phone."); } catch (x) { b.textContent = x.message; } }; }, 50);
+  await p; return false;
+};
 DO.pushTest = async () => { await api("/push/test", "POST"); flash(t("A test notification was sent."), true); return false; };
 (() => {   // sign-out forgets this device for that person; a new sign-in re-registers it if the browser still allows it
   const so = window.signout;
@@ -120,7 +148,7 @@ function ofMsg(m) {
   const act = [OF.data && OF.data.thread.can_post ? `<button type="button" data-do="ofReply" data-id="${m.id}">${esc(t("Reply"))}</button>` : "",
     m.can_edit ? `<button type="button" data-do="ofEdit" data-id="${m.id}">${esc(t("edit"))}</button>` : "",
     m.can_delete ? `<button type="button" class="dg" data-do="ofDel" data-id="${m.id}" data-own="${m.mine ? 1 : 0}">${esc(t("delete"))}</button>` : ""].join("");
-  return `<li class="srm${m.mine ? " sr-me" : ""}" id="ofm${m.id}"><div class="srh">${ofWho(m)} <span class="hint">${ofTime(m.created_at)}${m.edited_at ? " · " + esc(t("edited")) : ""}</span></div>${quote}`
+  return `<li class="srm${m.mine ? " sr-me" : ""}" id="ofm${m.id}"><div class="srh">${ofWho(m)}${m.urgent ? " " + tag(t("URGENT"), "warn") : ""} <span class="hint">${ofTime(m.created_at)}${m.edited_at ? " · " + esc(t("edited")) : ""}</span></div>${quote}`
     + `${m.body ? `<div class="srb" dir="auto">${ofLinks(m.body)}</div>` : ""}${ofDoc(m.doc)}<div class="sra">${act}</div></li>`;
 }
 const ofMsgList = j => (OF.older || []).concat(j.messages).map(ofMsg).join("") || `<li class="hint">${esc(t("No messages yet. Say hello."))}</li>`;
@@ -154,11 +182,14 @@ async function ofChatPane() {
       e.preventDefault(); if (f.getAttribute("aria-busy") === "true") return;
       const b = f.querySelector("button[type=submit]"), file = fi.files[0];
       if (file && !nm.value.trim()) { showErr(f, t("Give the document a name, so it can be found later in Office → Files")); nm.focus(); return; }
+      const ug = $("#of_urgent"), urgent = !!(ug && ug.checked);
+      if (urgent && !await ui.confirm(t("Send this as an URGENT alert? Everyone in this conversation gets a pop-up that stays on screen, even if they muted it."), {okText: t("Send urgent alert"), danger: true})) return;
       busy(b, true); f.setAttribute("aria-busy", "true");
       try {
-        if (file) { const fd = new FormData(); fd.append("body", ta.value); fd.append("file", file); fd.append("doc_title", nm.value.trim()); if (OF.reply) fd.append("reply_to", OF.reply);
+        if (file) { const fd = new FormData(); if (urgent) fd.append("urgent", "1"); fd.append("body", ta.value); fd.append("file", file); fd.append("doc_title", nm.value.trim()); if (OF.reply) fd.append("reply_to", OF.reply);
           const r = await apiForm(`/office/threads/${OF.thread}/messages`, fd); flash(t("Saved in Office → Files as") + " " + r.doc_no, true); }
-        else await api(`/office/threads/${OF.thread}/messages`, "POST", {body: ta.value, reply_to: OF.reply || undefined});
+        else await api(`/office/threads/${OF.thread}/messages`, "POST", {body: ta.value, reply_to: OF.reply || undefined, urgent});
+        if (ug) ug.checked = false;
         ta.value = ""; fi.value = ""; nm.value = ""; nw.hidden = true; OF.reply = null; $("#of_rbar").innerHTML = "";
         document.querySelectorAll("#main [data-err]").forEach(x => x.remove());
         await ofPoll(true); ta.focus();
@@ -174,7 +205,7 @@ async function ofChatPane() {
     S.user.role === "admin" && th.can_post ? `<button type="button" class="btn sm" data-do="ofNewTask" data-thread="${th.id}">${esc(t("New task here"))}</button>` : ""].join("");
   const composer = th.can_post ? `<form id="of_f" class="srf"><div id="of_rbar">${ofReplyBar()}</div>
     <label for="of_text" class="sr-only">${esc(t("Message"))}</label><textarea id="of_text" rows="2" maxlength="4000" dir="auto" placeholder="${esc(t("Write a message… (Ctrl+Enter sends)"))}"></textarea>
-    <div class="rowflex"><label class="inl">${esc(t("Attach a document"))} <input id="of_file" type="file" accept="${OF_ACCEPT}"></label><button type="submit" class="btn">${esc(t("Send"))}</button></div>
+    <div class="rowflex"><label class="inl">${esc(t("Attach a document"))} <input id="of_file" type="file" accept="${OF_ACCEPT}"></label>${OF.canUrgent ? `<label class="inl"><input type="checkbox" id="of_urgent"> ${esc(t("Urgent alert"))}</label>` : ""}<button type="submit" class="btn">${esc(t("Send"))}</button></div>
     <div id="of_docwrap" hidden><label>${esc(t("Document name (required)"))}<input id="of_docname" maxlength="120" dir="auto" placeholder="${esc(t("For example: Exam timetable December 2026"))}"></label>
     <p class="hint m0">${esc(t("The document is saved in Office → Files with a number, so it can be found, viewed and downloaded later."))}</p></div></form>`
     : `<p class="hint">${esc(t(th.archived ? "This group is closed." : th.member ? "You cannot write here." : "You are reading this as the superadmin. Only members can write."))}</p>`;
@@ -280,7 +311,7 @@ async function ofFiles() {
 
 /* ---------------- tasks ---------------- */
 function ofTaskCard(x) {
-  return `<button type="button" class="oftask${x.overdue ? " od" : ""}" data-do="ofOpenTask" data-id="${x.id}"><b><bdi>${esc(x.task_no)}</bdi> · <span dir="auto">${esc(x.title)}</span></b> ${ofStatus(x.status)} ${ofPrio(x.priority)}${x.kind === "request" ? " " + tag(t("Approval request")) : ""}
+  return `<button type="button" class="oftask${x.overdue ? " od" : ""}" data-do="ofOpenTask" data-id="${x.id}"><b><bdi>${esc(x.task_no)}</bdi> · <span dir="auto">${esc(x.title)}</span></b> ${ofStatus(x.status)} ${ofPrio(x.priority)}${x.urgent ? " " + tag(t("URGENT"), "warn") : ""}${x.kind === "request" ? " " + tag(t("Approval request")) : ""}
     <br><span class="hint">${x.kind === "request" ? esc(t("From")) + " " + esc(x.creator) : esc(t("For")) + " " + esc(x.assignee || "") + " · " + esc(t("from")) + " " + esc(x.creator)}${x.due_date ? " · " + esc(t("due")) + " " + esc(x.due_date) : ""}${x.overdue ? " · " + esc(t("overdue")) : ""}${x.docs ? " · 📎 " + x.docs : ""}${x.comments ? " · 💬 " + x.comments : ""}</span></button>`;
 }
 async function ofTaskDetail() {
@@ -346,7 +377,8 @@ const ofTaskFields = async (k = {}) => {
     ...(k.kind === "request" ? [] : [{id: "assigned_to", label: t("Who will do it"), type: "select", required: true, value: k.assigned_to ? String(k.assigned_to) : "", options: [["", "—"], ...ps.map(p => [String(p.id), p.full_name + " · " + t(p.role)])]}]),
     {id: "priority", label: t("Priority"), type: "select", value: k.priority || "normal", options: [["normal", t("Normal")], ["high", t("High")], ["urgent", t("Urgent")], ["low", t("Low")]]},
     {id: "due_date", label: t("Due date"), type: "date", value: k.due_date || ""},
-    ...(k.kind === "request" ? [] : [{id: "needs_approval", label: t("Needs the superadmin's approval when finished"), type: "checkbox", value: k.needs_approval !== false}])];
+    ...(k.kind === "request" ? [] : [{id: "needs_approval", label: t("Needs the superadmin's approval when finished"), type: "checkbox", value: k.needs_approval !== false}]),
+    ...(OF.canUrgent && !k.id ? [{id: "urgent", label: t("Send as an urgent alert (stays on screen, vibrates)"), type: "checkbox", value: false}] : [])];
 };
 DO.ofNewTask = async d => {
   const v = await ui.form(t("New task"), await ofTaskFields(), {okText: t("Create")});
@@ -362,7 +394,7 @@ DO.ofOpenTask = d => { OF.tab = "tasks"; OF.task = +d.id; render(); return false
 DO.ofTaskBack = () => { OF.task = null; render(); return false; };
 DO.ofTaskEdit = async () => {
   const k = (await api(`/office/tasks/${OF.task}`)).task;
-  const v = await ui.form(t("edit") + " " + k.task_no, await ofTaskFields(k), {okText: t("Save")}); if (!v) return false;
+  const v = await ui.form(t("edit") + " " + k.task_no, await ofTaskFields(k), {okText: t("Save")}); if (!v) return false; delete v.urgent;
   await api(`/office/tasks/${OF.task}`, "PATCH", v); flash(t("saved"), true);
 };
 DO.ofStep = async d => {
@@ -378,6 +410,18 @@ DO.ofDecide = async d => {
   await api(`/office/tasks/${d.id}/decide`, "POST", {decision: dec, note}); flash(t(dec === "approve" ? "Approved." : dec === "return" ? "Sent back." : "Declined."), true); staleBadges();
 };
 
+/* ---------------- urgent alert senders (superadmin) ---------------- */
+async function ofUrgent() {
+  const j = await api("/office/urgent-senders");
+  const row = p => `<div class="cl"><div><b>${esc(p.full_name)}</b> · ${esc(t(p.is_super ? "Superadmin" : p.role))} ${p.allowed ? tag(t("Can send urgent alerts"), "ok") : ""}</div>`
+    + (p.is_super ? `<span class="hint">${esc(t("always"))}</span>` : `<button type="button" class="btn sm${p.allowed ? " alt" : ""}" data-do="ofUrgentSet" data-id="${p.id}" data-on="${p.allowed ? 0 : 1}" data-name="${esc(p.full_name)}">${esc(t(p.allowed ? "Stop" : "Allow"))}</button>`) + `</div>`;
+  return `<div class="panel"><h2>${esc(t("Who can send urgent alerts"))}</h2><p class="hint">${esc(t("An urgent alert is a pop-up that stays on screen until it is tapped, vibrates, and reaches everyone in the conversation even if they muted it. It goes through Do Not Disturb on phones where the person let the portal through. Allow only the people who really need it."))}</p>${j.people.map(row).join("") || `<p>${esc(t("empty"))}</p>`}</div>`;
+}
+DO.ofUrgentSet = async d => {
+  if (d.on === "1" && !await ui.confirm(t("Let this person send urgent alerts?"), {okText: t("Allow"), details: [d.name || ""]})) return false;
+  await api("/office/urgent-senders", "POST", {user_id: +d.id, allowed: d.on === "1"}); flash(t("saved"), true);
+};
+
 /* ---------------- activity ---------------- */
 async function ofActivity() {
   const j = await api("/office/activity?limit=300");
@@ -385,7 +429,8 @@ async function ofActivity() {
     office_task_done: "finished a task", office_task_cancel: "cancelled a task", office_task_reopen: "reopened a task", office_task_approved: "approved", office_task_returned: "sent back",
     office_task_rejected: "declined", office_task_edit: "changed a task", office_task_comment: "commented on a task", office_doc_add: "added a document", office_doc_open: "opened a document",
     office_doc_rename: "renamed a document", office_doc_delete: "deleted a document", office_group_create: "made a group", office_group_rename: "renamed a group", office_group_archive: "closed a group",
-    office_group_unarchive: "reopened a group", office_member_add: "added people", office_member_remove: "removed someone", office_chat_start: "started a direct chat", office_message_remove: "removed a message"})[a] || a);
+    office_group_unarchive: "reopened a group", office_member_add: "added people", office_member_remove: "removed someone", office_chat_start: "started a direct chat", office_message_remove: "removed a message", office_urgent_message: "sent an urgent alert", office_urgent_task: "gave an urgent task",
+    office_urgent_allow: "allowed urgent alerts for", office_urgent_disallow: "stopped urgent alerts for"})[a] || a);
   const rows = j.items.map(x => `<tr><td data-label="${esc(t("When"))}">${ofTime(x.at)}</td><td data-label="${esc(t("Who"))}">${esc(x.who || "")}</td><td data-label="${esc(t("What"))}">${esc(words(x.action))}</td>`
     + `<td data-label="${esc(t("Details"))}" dir="auto">${esc(x.detail || "")}${x.old_value || x.new_value ? ` <span class="hint">${esc(x.old_value || "")} → ${esc(x.new_value || "")}</span>` : ""}</td></tr>`).join("");
   return `<div class="panel"><p class="hint">${esc(t("Everything done in the Office: tasks, approvals, documents (including who opened them) and conversations. The full record is also in the Activity log."))}</p>
@@ -399,12 +444,13 @@ views.office = async () => {
   if (window.__pendingLink && /^office:/.test(window.__pendingLink)) window.__pendingLink = null;
   if (link) { S.ofl = null; if (link[0] === "c") { OF.tab = "chats"; OF.thread = +link.slice(1); } else if (link[0] === "t") { OF.tab = "tasks"; OF.task = +link.slice(1); } }
   const sm = await api("/office/summary"), admin = S.user.role === "admin";
+  OF.canUrgent = !!sm.can_urgent;
   const items = [["chats", t("Chats") + (sm.unread_messages ? ` (${sm.unread_messages})` : "")], ["tasks", t("Tasks") + (sm.my_open_tasks ? ` (${sm.my_open_tasks})` : "")],
-    ...(sm.is_super ? [["approvals", t("Approvals") + (sm.approvals_waiting ? ` (${sm.approvals_waiting})` : "")]] : []), ["files", t("Files")], ...(admin ? [["activity", t("Activity")]] : [])];
+    ...(sm.is_super ? [["approvals", t("Approvals") + (sm.approvals_waiting ? ` (${sm.approvals_waiting})` : "")]] : []), ["files", t("Files")], ...(admin ? [["activity", t("Activity")]] : []), ...(sm.is_super ? [["urgent", t("Urgent alerts")]] : [])];
   if (!items.some(i => i[0] === OF.tab)) OF.tab = "chats";
   const top = `<h1>${esc(t("office"))}</h1><p class="hint">${esc(t(admin ? "Talk with the admins and teachers, give tasks, get them approved, and keep every document in one place." : "Messages from the office, tasks given to you, and their documents."))}</p>`
     + `<div class="panel">${await PUSH.html()}</div>`
     + tabs({id: "of", items, current: OF.tab, label: t("office"), onSelect: k => { OF.tab = k; OF.task = null; OF.older = null; }});
-  const body = OF.tab === "tasks" ? await ofTasks(false) : OF.tab === "approvals" ? await ofTasks(true) : OF.tab === "files" ? await ofFiles() : OF.tab === "activity" ? await ofActivity() : await ofChats();
+  const body = OF.tab === "tasks" ? await ofTasks(false) : OF.tab === "approvals" ? await ofTasks(true) : OF.tab === "files" ? await ofFiles() : OF.tab === "activity" ? await ofActivity() : OF.tab === "urgent" ? await ofUrgent() : await ofChats();
   return top + body;
 };

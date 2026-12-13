@@ -332,6 +332,7 @@ def init_schema(conn, base):
     if "end_time" not in conn.columns("batches"): conn.execute("ALTER TABLE batches ADD COLUMN end_time TEXT")   # v0.8.58: class end time (NULL = course minutes)
     if "is_head" not in conn.columns("teachers"): conn.execute("ALTER TABLE teachers ADD COLUMN is_head INTEGER NOT NULL DEFAULT 0")   # v0.8.58: head teacher
     upgrade_v0864(conn)
+    if "can_send_urgent" not in conn.columns("users"): conn.execute("ALTER TABLE users ADD COLUMN can_send_urgent INTEGER NOT NULL DEFAULT 0")   # v0.8.70: Office urgent alerts
     for col, decl in (("contacted_at", "TEXT"), ("contacted_by", "INTEGER REFERENCES users(id)"), ("contact_count", "INTEGER NOT NULL DEFAULT 0")):   # v0.8.65
         if col not in conn.columns("applications"): conn.execute(f"ALTER TABLE applications ADD COLUMN {col} {decl}")
     conn.execute("DROP INDEX IF EXISTS ux_earn_batch_period")

@@ -31,7 +31,9 @@ try:
     with sync_playwright() as p:
         br = p.chromium.launch()
         for w in (390, 1280):
-            A = br.new_context(viewport={"width": w, "height": 900}, accept_downloads=True).new_page(); A.on("pageerror", lambda e: errors.append("admin: " + str(e)))
+            ctx = br.new_context(viewport={"width": w, "height": 900}, accept_downloads=True)
+            ctx.add_init_script("Object.defineProperty(Notification, 'permission', {get: () => 'default'})")   # headless Chromium always says 'denied'; a phone that has not been asked yet
+            A = ctx.new_page(); A.on("pageerror", lambda e: errors.append("admin: " + str(e)))
             T = br.new_context(viewport={"width": w, "height": 900}, accept_downloads=True).new_page(); T.on("pageerror", lambda e: errors.append("teacher: " + str(e)))
             e2e_shim.login(A, BASE, "boss@v.test", "AdminPass123", db=DB)
             A.goto(BASE + "/#office"); A.wait_for_selector("[data-tabs=of]")
@@ -52,12 +54,22 @@ try:
             A.wait_for_selector(f".ofdoc:has-text('Exam timetable {w}')")
             check(A.locator(".ofdoc").first.inner_text().find("DOC-") >= 0, f"Sent document shows its number ({w})")
             A.screenshot(path=os.path.join(OUT, f"v0870-chat-{w}.png"), full_page=True)
+            # urgent alert: the superadmin ticks it, confirms, and the message is marked URGENT
+            A.check("#of_urgent"); A.fill("#of_text", f"Fire drill {w}"); A.click("#of_f button[type=submit]")
+            e2e_shim.dialog(A); A.wait_for_selector(f".srm:has-text('Fire drill {w}') .tag:has-text('URGENT')")
+            check(not A.is_checked("#of_urgent"), f"Urgent tick clears after sending ({w})")
+            # the Do Not Disturb guide opens with steps for this device
+            A.click("[data-do=pushDnd]"); A.wait_for_selector("dialog.dlg[open] ol li")
+            check(A.locator("#pushUrgentTest").count() == 1, f"Do Not Disturb guide shows steps and an urgent test ({w})")
+            A.screenshot(path=os.path.join(OUT, f"v0870-dnd-{w}.png")); A.click("dialog.dlg[open] button[value=ok]")
             # teacher: sees the group, the badge, reads, replies
             e2e_shim.login(T, BASE, "tariq@v.test", "Password123", db=DB)
             T.goto(BASE + "/#office"); T.wait_for_selector("[data-tabs=of]")
             check(T.locator("[data-tabs=of] [data-key=approvals]").count() == 0 and T.locator("[data-tabs=of] [data-key=activity]").count() == 0, f"Teacher has no Approvals or Activity ({w})")
             T.click(f".ofl button:has-text('Exam week {w}')"); T.wait_for_selector("#of_text")
             check(T.locator(".ofdoc").count() >= 1, f"Teacher sees the document in the chat ({w})")
+            check(T.locator(f".srm:has-text('Fire drill {w}') .tag:has-text('URGENT')").count() == 1, f"Teacher sees the urgent message marked URGENT ({w})")
+            check(T.locator("#of_urgent").count() == 0, f"A teacher who is not allowed has no urgent tick box ({w})")
             T.fill("#of_text", "Looks good"); T.click("#of_f button[type=submit]"); T.wait_for_selector(".srm:has-text('Looks good')")
             # admin gives a task from the chat
             A.click("[data-do=ofNewTask]"); A.wait_for_selector("dialog.dlg[open]")
@@ -82,6 +94,8 @@ try:
             with A.expect_download() as dl: row.locator("[data-do=ofDocGet]").click()
             check(dl.value.suggested_filename.startswith("DOC-") and dl.value.suggested_filename.endswith(f"Exam timetable {w}.pdf"), f"Download is named by number and name: {dl.value.suggested_filename} ({w})")
             A.screenshot(path=os.path.join(OUT, f"v0870-files-{w}.png"), full_page=True)
+            A.click("[data-tabs=of] [data-key=urgent]"); A.wait_for_selector("text=Who can send urgent alerts")
+            check(A.locator(".cl:has-text('Tariq Teacher') [data-do=ofUrgentSet]").count() == 1, f"Superadmin can allow a teacher to send urgent alerts ({w})")
             A.click("[data-tabs=of] [data-key=activity]"); A.wait_for_selector("caption:has-text('Office activity')"); A.wait_for_timeout(300)
             A.screenshot(path=os.path.join(OUT, f"v0870-activity-{w}.png"), full_page=True)
             check(A.locator("td:has-text('opened a document')").count() >= 1, f"Activity shows who opened the document ({w})")

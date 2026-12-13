@@ -5,12 +5,17 @@ portal, approve tasks, superadmin will approve tasks, where communication should
 we want to, and be able to track everything there, pop up notifications in the phone should be available."
 And: "Every document sent there will be saved in the admin files where we can see the documents, documents sent should be named so it will be
 trackable, downloadable and viewable."
+And: "Is it possible to put a permission based one where it shows pop ups of the notifications from the app, this should bypass the dnd mode."
+Agreed: (1) urgent alerts that only allowed people can send, and (2) a guide that helps each person let the portal through Do Not Disturb.
 
 This version builds on v0.8.69 (Correct details fix, PR #36).
 
-**Database change: additive only.** Eight new tables are made automatically when the new version starts; no existing table or row changes and
-there is no script to run: `office_threads`, `office_members`, `office_reads`, `office_messages`, `office_docs`, `office_tasks`,
-`office_task_events`, `push_subs`.
+**Database change: additive only.** It is made automatically when the new version starts; there is no script to run.
+- Eight new tables: `office_threads`, `office_members`, `office_reads`, `office_messages`, `office_docs`, `office_tasks`,
+  `office_task_events`, `push_subs`.
+- One new column, `users.can_send_urgent`, which is 0 for everyone.
+
+No existing row changes.
 
 ## New tab: Office
 Admins find it under Overview, right after Dashboard. Teachers have it after Home. On a phone it is in the bottom bar. The menu badge counts
@@ -107,6 +112,27 @@ The same rows are in the main Activity log.
 - **Privacy:** the words of a pop-up travel encrypted through Google's or Apple's push service. Fees, grades and files are never stored on
   the phone, as before.
 
+## Urgent alerts and Do Not Disturb
+**No website can override Do Not Disturb by itself.** Only a phone's owner can let an app through, and the portal now walks each person
+through that. A true override needs a store app (Android "override Do Not Disturb"; iPhone "Time Sensitive", or Critical Alerts, which Apple
+gives only for health, safety and security apps). That is for later, if the portal becomes an app.
+
+- **Who can send:** the superadmin always can. The superadmin can allow other admins or teachers in **Office → Urgent alerts** (Allow / Stop).
+  Others never see the option.
+- **Sending:** tick **Urgent alert** under a chat message, or "Send as an urgent alert" on a new task. A message asks for confirmation first.
+- **What the person gets:**
+  - a pop-up headed "URGENT ·" that stays on screen until it is tapped;
+  - a strong vibration;
+  - it never replaces an earlier pop-up;
+  - it is sent with "high urgency", so the phone delivers it at once even when saving battery;
+  - it is also kept in the bell.
+- **Reach:** it goes to everyone in the conversation, **even people who muted it**. In the chat and on the task it is marked **URGENT**.
+- **Through Do Not Disturb:** **"Let urgent alerts through Do Not Disturb"** sits next to the phone switch, in the Office and the bell.
+  - It shows the steps for that phone: iPhone (Focus), Samsung, other Android, Mac or Windows.
+  - **Send me an urgent test** lets the person check it with Do Not Disturb on.
+  - Once a person allows the portal, all its pop-ups reach them during Do Not Disturb, and urgent ones also stay on screen.
+- **Recorded:** sending an urgent message or task, and allowing or stopping a sender, are in the Office Activity and the activity log.
+
 ## What you need to do
 1. Merge and deploy. `requirements.txt` adds `pywebpush`; Vercel installs it automatically.
 2. Nothing else is required. The push keys are made once and kept in the database.
@@ -118,6 +144,9 @@ The same rows are in the main Activity log.
    - **A limited admin** (permissions not "everything") needs **Office** ticked in People.
    - **Teachers** always have the Office, even limited ones, so you can always reach them.
 5. On each phone: open the portal (on iPhone, from the Home Screen icon), then Office → **Turn on phone notifications**.
+6. For urgent alerts:
+   - The superadmin allows the senders in Office → Urgent alerts.
+   - Each staff member taps **Let urgent alerts through Do Not Disturb** once and does the steps it shows.
 
 ## For the next session
 - **`office.py`:** all Office routes (`/api/office/...`).
@@ -141,9 +170,15 @@ The same rows are in the main Activity log.
 - **`sw.js` (version v0.8.70):** the `push` and `notificationclick` handlers. A tap opens `/?n=<link>#<tab>`, or sends the link to an open
   window.
 - **`notify.js`:** `office:c<id>` and `office:t<id>` links, the phone switch in the bell, and `window.openNoteLink`.
+- **Urgent alerts:**
+  - `ns.notify(..., urgent=True)` → `push_now(..., urgent=True)`: the payload carries `urgent` and the header `Urgency: high`.
+  - In `sw.js`, an urgent pop-up has `requireInteraction`, a vibration and a unique tag.
+  - `office.py`: `can_urgent()`, and `/api/office/urgent-senders` (GET and POST, superadmin).
+  - `office_messages.urgent` and `office_tasks.urgent` record what was sent urgently.
+  - `PUSH_DND()` in `office.js` holds the per-device steps.
 
 ## Checks run
-- **Unit tests:** the whole suite, **640, all pass**. It includes the new **`tests/test_v0870.py`** (10 tests):
+- **Unit tests:** the whole suite, **642, all pass**. It includes the new **`tests/test_v0870.py`** (12 tests):
   - who has the Office;
   - Admins chat, groups with teachers, members, leaving, superadmin oversight, editing and removing;
   - direct chats;
@@ -154,7 +189,13 @@ The same rows are in the main Activity log.
   - approval requests, tasks without approval, reopen, cancel, reassign;
   - a task posted into a chat;
   - push devices: the key, subscribe, test, a "gone" device removed, unsubscribe;
-  - bell notifications popping up, and the portal-wide switch.
+  - bell notifications popping up, and the portal-wide switch;
+  - urgent alerts:
+    - only the superadmin and allowed people can send them; the superadmin allows and stops senders;
+    - they reach muted members, are urgent in the bell and in the pop-up, and are marked on the message and the task;
+    - an ordinary message is not urgent;
+    - the urgent self-test works, and the activity rows are written;
+  - the "Urgency: high" header reaches the push service, and normal pop-ups carry "normal".
 - **`tests/test_session32` security map:** all 30 new routes are covered (22 open to teachers or everyone by decision, 8 admin-only in the
   Office area); students and limited admins are refused.
 - **Updated tests:**
@@ -173,8 +214,13 @@ The same rows are in the main Activity log.
   - a task is given in the chat; the teacher starts it and sends it for approval; the superadmin approves it;
   - Files lists the document, and the download is called "DOC-2026-0001 Exam timetable 390.pdf";
   - Activity shows who opened it;
-  - the phone switch is shown.
+  - the phone switch is shown;
+  - the superadmin sends an urgent message (confirm, then it is marked URGENT, and the teacher sees it marked);
+  - a teacher who is not allowed has no urgent tick box;
+  - the Do Not Disturb guide opens with its steps and the test button;
+  - the superadmin's Urgent alerts list lets a teacher be allowed.
 - `e2e_v0869` (the Correct details fix from PR #36), `e2e_v0859` (the installable app and its service worker), `e2e_navigation` and
   `e2e_permissions` still pass.
-- **Not tested:** a real phone receiving a pop-up from the live site, an iPhone Home Screen app, PostgreSQL, and the live Vercel site.
+- **Not tested:** a real phone receiving a pop-up from the live site, an iPhone Home Screen app, the Do Not Disturb steps on real
+  phones (menu names differ a little between phone makers and versions), PostgreSQL, and the live Vercel site.
   After deploying, turn it on on one Android phone and one iPhone and press **Send a test**.

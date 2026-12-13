@@ -769,6 +769,7 @@ CREATE TABLE IF NOT EXISTS office_messages (
   body TEXT,
   doc_id INTEGER REFERENCES office_docs(id),
   task_id INTEGER,                     -- a message that points at a task
+  urgent INTEGER NOT NULL DEFAULT 0,   -- sent as an urgent alert (stays on screen; goes through Do Not Disturb where the person allowed the portal)
   reply_to INTEGER,
   edited_at TEXT,
   deleted_at TEXT,
@@ -787,6 +788,7 @@ CREATE TABLE IF NOT EXISTS office_tasks (
   priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('low','normal','high','urgent')),
   due_date TEXT,
   needs_approval INTEGER NOT NULL DEFAULT 1,
+  urgent INTEGER NOT NULL DEFAULT 0,   -- given with an urgent alert
   status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','in_progress','submitted','approved','returned','done','cancelled','rejected')),
   thread_id INTEGER REFERENCES office_threads(id),
   submitted_at TEXT,
@@ -807,6 +809,7 @@ CREATE TABLE IF NOT EXISTS office_task_events (
 );
 CREATE INDEX IF NOT EXISTS idx_office_task_events ON office_task_events(task_id, id);
 
+-- v0.8.70: users.can_send_urgent (0/1, added by dbx.init_schema): the superadmin lets this admin or teacher send urgent alerts in the Office.
 -- v0.8.70: phone and computer pop-up notifications (push.py). One row per device that said yes.
 CREATE TABLE IF NOT EXISTS push_subs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

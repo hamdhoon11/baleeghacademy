@@ -237,6 +237,58 @@ class V0870(unittest.TestCase):
         self.assertFalse(self.j("get", "/push/key", self.T2)["enabled"])
         con = sqlite3.connect(self.path); con.execute("DELETE FROM settings WHERE key='push_enabled'"); con.commit(); con.close()
 
+    def test_11_urgent_alerts(self):
+        tid = self.j("post", "/office/threads", self.A, 201, json={"kind": "group", "title": "Urgent test", "member_ids": [self.t_id, self.t2_id]})["id"]
+        for h, ep in ((self.T, "https://push.example/u-t"), (self.T2, "https://push.example/u-t2")):
+            self.j("post", "/push/subscribe", h, json={"endpoint": ep, "keys": {"p256dh": "a", "auth": "b"}})
+        self.j("post", f"/office/threads/{tid}/mute", self.T2, json={"muted": True})
+        # only the superadmin and the people they allow
+        self.assertFalse(self.j("get", "/office/summary", self.A)["can_urgent"]); self.assertTrue(self.j("get", "/office/summary", self.S)["can_urgent"])
+        self.j("post", f"/office/threads/{tid}/messages", self.A, 403, json={"body": "Fire drill", "urgent": True})
+        self.j("get", "/office/urgent-senders", self.A, 403); self.j("post", "/office/urgent-senders", self.A, 403, json={"user_id": self.a_id, "allowed": True})
+        people = {p["id"]: p for p in self.j("get", "/office/urgent-senders", self.S)["people"]}
+        self.assertFalse(people[self.a_id]["allowed"]); self.assertIn(self.t_id, people); self.assertNotIn(self.lim_id, people)
+        self.j("post", "/office/urgent-senders", self.S, json={"user_id": self.a_id, "allowed": True})
+        self.assertTrue(self.j("get", "/office/summary", self.A)["can_urgent"])
+        # an urgent message reaches muted members too, as a bell notification and an urgent pop-up
+        del self.sent[:]
+        self.j("post", f"/office/threads/{tid}/messages", self.A, 201, json={"body": "Fire drill at 3", "urgent": True})
+        got = {p["user_id"]: p for p in self.sent}
+        self.assertEqual(set(got), {self.t_id, self.t2_id})
+        self.assertTrue(all(p["urgent"] for p in self.sent)); self.assertTrue(got[self.t2_id]["title"].startswith("URGENT · Aisha Admin"))
+        self.assertTrue(self.j("get", "/notifications", self.T2)["items"][0]["title"].startswith("URGENT"))
+        ms = self.j("get", f"/office/threads/{tid}/messages", self.T)["messages"]
+        self.assertTrue([m for m in ms if m["body"] == "Fire drill at 3"][0]["urgent"])
+        # an ordinary message is not urgent and skips the muted member
+        del self.sent[:]
+        self.j("post", f"/office/threads/{tid}/messages", self.A, 201, json={"body": "normal"})
+        self.assertEqual({p["user_id"] for p in self.sent}, {self.t_id}); self.assertFalse(self.sent[0]["urgent"])
+        # an urgent task
+        del self.sent[:]
+        k = self.j("post", "/office/tasks", self.A, 201, json={"title": "Lock the lab", "assigned_to": self.t_id, "urgent": True})
+        self.assertTrue(self.j("get", f"/office/tasks/{k['id']}", self.T)["task"]["urgent"])
+        self.assertTrue([p for p in self.sent if p["user_id"] == self.t_id][0]["urgent"])
+        # stop; the urgent test to oneself; the log
+        self.j("post", "/office/urgent-senders", self.S, json={"user_id": self.a_id, "allowed": False})
+        self.j("post", "/office/tasks", self.A, 403, json={"title": "x", "assigned_to": self.t_id, "urgent": True})
+        self.j("post", "/office/urgent-senders", self.S, 409, json={"user_id": self.S_id(), "allowed": False})
+        del self.sent[:]
+        self.j("post", "/push/test", self.T, json={"urgent": True})
+        self.assertTrue(self.sent and self.sent[0]["urgent"] and self.sent[0]["user_id"] == self.t_id)
+        acts = [a["action"] for a in self.j("get", "/office/activity", self.S)["items"]]
+        for a in ("office_urgent_message", "office_urgent_task", "office_urgent_allow", "office_urgent_disallow"): self.assertIn(a, acts)
+
+    def test_12_urgent_header_reaches_the_push_service(self):
+        import push
+        from unittest import mock
+        seen = {}
+        def fake(**kw): seen.update(kw)
+        with mock.patch("pywebpush.webpush", fake):
+            push.real_send({"endpoint": "https://x", "p256dh": "a", "auth": "b"}, {"title": "t", "urgent": True}, {"private": "k"}, "mailto:a@b.c")
+            self.assertEqual(seen["headers"]["Urgency"], "high")
+            push.real_send({"endpoint": "https://x", "p256dh": "a", "auth": "b"}, {"title": "t"}, {"private": "k"}, "mailto:a@b.c")
+            self.assertEqual(seen["headers"]["Urgency"], "normal")
+
 
 if __name__ == "__main__":
     unittest.main()

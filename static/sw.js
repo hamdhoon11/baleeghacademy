@@ -53,9 +53,13 @@ self.addEventListener("push", e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (_) { d = {title: e.data ? e.data.text() : ""}; }
   const title = d.title || "Baleegh Academy";
+  // Urgent (Office): stays on screen until tapped, vibrates hard, never replaces an earlier pop-up. Whether it sounds during Do Not Disturb is
+  // the phone's decision: it does where the person let the portal through (the Office shows how).
+  const urgent = !!d.urgent;
   e.waitUntil(self.registration.showNotification(title, {
-    body: d.body || "", tag: d.tag || undefined, renotify: !!d.tag, icon: "/icons/icon-192.png", badge: "/icons/icon-192.png",
-    data: {url: d.url || "/", link: d.link || ""}}));
+    body: d.body || "", tag: urgent ? "urgent-" + Date.now() : (d.tag || undefined), renotify: urgent || !!d.tag,
+    requireInteraction: urgent, silent: false, vibrate: urgent ? [400, 150, 400, 150, 800] : [200],
+    icon: "/icons/icon-192.png", badge: "/icons/icon-192.png", data: {url: d.url || "/", link: d.link || ""}}));
 });
 
 self.addEventListener("notificationclick", e => {

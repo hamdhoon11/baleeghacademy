@@ -48,7 +48,7 @@ def register(app, c, now):
         return conf("notify_enabled") not in ("0", "false", "no", "off")
 
     # ---------------- helpers other modules call ----------------
-    def push(user_ids, kind, title, body=None, link=None, dedupe=None):
+    def push(user_ids, kind, title, body=None, link=None, dedupe=None, urgent=False):
         """Add one notification per person (people listed twice get one). Does NOT commit. Returns how many were created."""
         if not enabled(): return 0
         n, title, body, made = 0, str(title)[:120], (str(body)[:500] if body else None), []
@@ -57,7 +57,7 @@ def register(app, c, now):
                                (uid, kind, title, body, link, dedupe(uid) if callable(dedupe) else dedupe, utc()))
             if cur.rowcount and cur.rowcount > 0: n += 1; made.append(uid)
         # v0.8.70: the same words pop up on the person's phone (push.py sends them only after the request has succeeded)
-        if made and getattr(c, "push_now", None): c.push_now(made, title, body, link, kind)
+        if made and getattr(c, "push_now", None): c.push_now(made, title, body, link, kind, urgent=urgent)
         return n
 
     def students_of(bid):
