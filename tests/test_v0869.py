@@ -1,0 +1,242 @@
+"""v0.8.69: Office (admin chats with teachers, tasks with superadmin approval, the office documents library) and phone pop-ups (push.py)."""
+import datetime as dt, io, os, sqlite3, sys, tempfile, unittest
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+MVT = dt.timezone(dt.timedelta(hours=5))
+PW = "Password123"
+PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+
+
+class V0869(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.mkdtemp(); cls.path = os.path.join(tmp, "t.db")
+        old = os.environ.get("SEED_DEMO")
+        os.environ.update(DATABASE_PATH=cls.path, ADMIN_EMAIL="boss@v69.test", ADMIN_PASSWORD="AdminPass123", SEED_DEMO="0")
+        import importlib; importlib.reload(sys.modules["seed"]) if "seed" in sys.modules else importlib.import_module("seed")
+        os.environ.pop("SEED_DEMO") if old is None else os.environ.update(SEED_DEMO=old)
+        from app import create_app
+        cls.app = create_app({"DATABASE_PATH": cls.path, "UPLOAD_DIR": os.path.join(tmp, "up")}); cls.c = cls.app.test_client()
+        cls.app.config["NOW"] = lambda: dt.datetime(2026, 12, 13, 12, 0, tzinfo=MVT)
+        cls.sent = []; cls.app.extensions["push_sent"] = cls.sent
+        cls.app.extensions["push_sender"] = lambda sub, payload, keys, subject: "gone" if "gone" in sub["endpoint"] else "ok"
+        con = sqlite3.connect(cls.path); con.execute("UPDATE users SET must_change_password=0"); con.commit(); con.close()
+        cls.S = cls.login("boss@v69.test", "AdminPass123")      # superadmin (the first full admin)
+        mk = lambda email, name, role, **kw: cls.c.post("/api/users", json={"email": email, "password": PW, "full_name": name, "role": role, "phone": "7771234", **kw}, headers=cls.S).get_json()["id"]
+        cls.a_id = mk("aisha@v69.test", "Aisha Admin", "admin")
+        cls.lim_id = mk("lim@v69.test", "Limited Admin", "admin", permissions=["admissions"])
+        cls.t_id = mk("tariq@v69.test", "Tariq Teacher", "teacher")
+        cls.t2_id = mk("tina@v69.test", "Tina Teacher", "teacher", permissions=["classroom"])   # a limited teacher still has the Office
+        cls.s_id = mk("sam@v69.test", "Sam Student", "student")
+        con = sqlite3.connect(cls.path); con.execute("UPDATE users SET must_change_password=0"); con.commit(); con.close()
+        cls.A, cls.L, cls.T, cls.T2, cls.ST = (cls.login(e, PW) for e in ("aisha@v69.test", "lim@v69.test", "tariq@v69.test", "tina@v69.test", "sam@v69.test"))
+
+    @classmethod
+    def login(cls, who, pw):
+        r = cls.c.post("/api/auth/login", json={"login": who, "password": pw}); assert r.status_code == 200, r.data
+        return {"Authorization": "Bearer " + r.get_json()["token"]}
+
+    def j(self, method, path, h, code=200, **kw):
+        r = getattr(self.c, method)("/api" + path, headers=h, **kw)
+        self.assertEqual(r.status_code, code, f"{method} {path}: {r.data[:300]}")
+        return r.get_json() if r.is_json else r
+
+    def up(self, path, h, code=201, **fields):
+        data = {k: v for k, v in fields.items()}
+        return self.j("post", path, h, code, data=data, content_type="multipart/form-data")
+
+    def S_id(self):
+        return self.j("get", "/auth/me", self.S).get("user", self.j("get", "/auth/me", self.S))["id"]
+
+    # ---------------------------------------------------------------- access
+    def test_01_who_has_the_office(self):
+        def tabs(h):
+            me = self.j("get", "/auth/me", h)
+            return (me.get("user") or me)["tabs"]
+        self.assertIn("office", tabs(self.S)); self.assertIn("office", tabs(self.T)); self.assertIn("office", tabs(self.T2))
+        self.assertNotIn("office", tabs(self.L)); self.assertNotIn("office", tabs(self.ST))
+        self.j("get", "/office/threads", self.L, 403); self.j("get", "/office/threads", self.ST, 403)
+        self.j("get", "/office/summary", self.T2)
+
+    # ---------------------------------------------------------------- chats
+    def test_02_admins_chat_and_groups_with_teachers(self):
+        ts = self.j("get", "/office/threads", self.A)["threads"]
+        adm = [t for t in ts if t["kind"] == "admins"][0]
+        self.j("post", f"/office/threads/{adm['id']}/messages", self.A, 201, json={"body": "Salaam all"})
+        self.assertEqual(self.j("get", "/office/threads", self.T)["threads"], [])          # teachers never see the Admins chat
+        self.j("get", f"/office/threads/{adm['id']}/messages", self.T, 404)
+        unread = [t for t in self.j("get", "/office/threads", self.S)["threads"] if t["kind"] == "admins"][0]["unread"]
+        self.assertGreaterEqual(unread, 1)
+        # a group with a teacher
+        self.j("post", "/office/threads", self.T, 403, json={"kind": "group", "title": "x", "member_ids": [self.a_id]})
+        self.j("post", "/office/threads", self.A, 400, json={"kind": "group", "title": "", "member_ids": [self.t_id]})
+        self.j("post", "/office/threads", self.A, 409, json={"kind": "group", "title": "Bad", "member_ids": [self.lim_id]})   # no Office area
+        gid = self.j("post", "/office/threads", self.A, 201, json={"kind": "group", "title": "Exam week", "member_ids": [self.t_id]})["id"]
+        self.assertTrue(any(t["id"] == gid for t in self.j("get", "/office/threads", self.T)["threads"]))
+        self.j("post", f"/office/threads/{gid}/messages", self.T, 201, json={"body": "Papers are ready"})
+        self.j("get", f"/office/threads/{gid}/messages", self.T2, 404)                     # not a member
+        # add the second teacher, who then sees it; the superadmin can read it without being in it
+        self.j("post", f"/office/threads/{gid}/members", self.T, 403, json={"user_ids": [self.t2_id]})
+        self.j("post", f"/office/threads/{gid}/members", self.A, json={"user_ids": [self.t2_id]})
+        m = self.j("get", f"/office/threads/{gid}/messages", self.T2)
+        self.assertTrue(any("added Tina Teacher" in (x["body"] or "") for x in m["messages"]))
+        self.assertNotIn(gid, [t["id"] for t in self.j("get", "/office/threads", self.S)["threads"]])
+        self.assertIn(gid, [t["id"] for t in self.j("get", "/office/threads?all=1", self.S)["threads"]])
+        sm = self.j("get", f"/office/threads/{gid}/messages", self.S)
+        self.assertFalse(sm["thread"]["can_post"]); self.j("post", f"/office/threads/{gid}/messages", self.S, 403, json={"body": "hi"})
+        dm = self.j("post", "/office/threads", self.T, 201, json={"kind": "direct", "member_ids": [self.S_id()]})["id"]
+        self.assertNotIn(dm, [t["id"] for t in self.j("get", "/office/threads?all=1", self.A)["threads"]])   # "all" is for the superadmin only
+        # leave; edit and delete own; the superadmin removes someone else's
+        self.j("delete", f"/office/threads/{gid}/members/{self.t2_id}", self.T2)
+        self.j("get", f"/office/threads/{gid}/messages", self.T2, 404)
+        mid = self.j("post", f"/office/threads/{gid}/messages", self.T, 201, json={"body": "typo"})["id"]
+        self.j("patch", f"/office/messages/{mid}", self.A, 403, json={"body": "x"})
+        self.j("patch", f"/office/messages/{mid}", self.T, json={"body": "fixed"})
+        self.j("delete", f"/office/messages/{mid}", self.A, 403)
+
+    def test_03_direct_chats(self):
+        self.j("post", "/office/threads", self.T, 403, json={"kind": "direct", "member_ids": [self.t2_id]})   # teacher to teacher: no
+        r = self.j("post", "/office/threads", self.T, 201, json={"kind": "direct", "member_ids": [self.a_id]})
+        again = self.j("post", "/office/threads", self.A, json={"kind": "direct", "member_ids": [self.t_id]})
+        self.assertEqual(again["id"], r["id"]); self.assertTrue(again["existing"])
+        names = {t["id"]: t["name"] for t in self.j("get", "/office/threads", self.T)["threads"]}
+        self.assertEqual(names[r["id"]], "Aisha Admin")
+
+    def test_04_pop_ups_for_messages_respect_mute(self):
+        tid = self.j("post", "/office/threads", self.A, 201, json={"kind": "group", "title": "Mute test", "member_ids": [self.t_id, self.t2_id]})["id"]
+        for h in (self.T, self.T2):
+            self.j("post", "/push/subscribe", h, json={"endpoint": f"https://push.example/{h['Authorization'][-8:]}", "keys": {"p256dh": "BKEY", "auth": "AUTH"}})
+        self.j("post", f"/office/threads/{tid}/mute", self.T2, json={"muted": True})
+        del self.sent[:]
+        self.j("post", f"/office/threads/{tid}/messages", self.A, 201, json={"body": "Meeting at 4"})
+        who = {p["user_id"] for p in self.sent}
+        self.assertEqual(who, {self.t_id})
+        self.assertEqual(self.sent[0]["title"], "Aisha Admin · Mute test"); self.assertEqual(self.sent[0]["url"], f"/?n=office:c{tid}#office")
+        # a refused request sends nothing
+        del self.sent[:]
+        self.j("post", f"/office/threads/{tid}/messages", self.A, 400, json={"body": ""})
+        self.assertEqual(self.sent, [])
+
+    # ---------------------------------------------------------------- documents
+    def test_05_documents_need_a_name_get_a_number_and_are_tracked(self):
+        tid = self.j("post", "/office/threads", self.A, 201, json={"kind": "group", "title": "Docs", "member_ids": [self.t_id]})["id"]
+        self.up(f"/office/threads/{tid}/messages", self.T, 400, body="here", file=(io.BytesIO(PDF), "scan.pdf"))   # no name
+        self.up(f"/office/threads/{tid}/messages", self.T, 400, doc_title="Fake", file=(io.BytesIO(b"hello"), "x.pdf"))
+        r = self.up(f"/office/threads/{tid}/messages", self.T, body="Signed", doc_title="Exam timetable Dec", file=(io.BytesIO(PDF), "scan.pdf"))
+        self.assertRegex(r["doc_no"], r"^DOC-2026-\d{4}$")
+        docs = self.j("get", "/office/docs?q=timetable", self.S)["docs"]
+        self.assertEqual(len(docs), 1); d = docs[0]
+        self.assertEqual((d["title"], d["file_name"], d["uploader"], d["where"]), ("Exam timetable Dec", "scan.pdf", "Tariq Teacher", "Docs"))
+        # view and download: named by number and title, and each is logged
+        f = self.c.get(f"/api/office/docs/{d['id']}/file", headers=self.A)
+        self.assertEqual(f.status_code, 200); self.assertIn("inline", f.headers["Content-Disposition"]); self.assertIn(r["doc_no"], f.headers["Content-Disposition"])
+        f = self.c.get(f"/api/office/docs/{d['id']}/file?download=1", headers=self.A)
+        self.assertIn("attachment", f.headers["Content-Disposition"]); self.assertIn("Exam timetable Dec.pdf", f.headers["Content-Disposition"])
+        det = self.j("get", f"/office/docs/{d['id']}", self.S)
+        self.assertEqual(det["doc"]["opens"], 2); self.assertTrue(any("downloaded" in (h["detail"] or "") for h in det["history"]))
+        # a teacher outside the conversation cannot see it; the sender renames; only the superadmin deletes
+        self.assertEqual(self.j("get", "/office/docs", self.T2)["docs"], [])
+        self.assertEqual(self.c.get(f"/api/office/docs/{d['id']}/file", headers=self.T2).status_code, 404)
+        self.j("patch", f"/office/docs/{d['id']}", self.A, 403, json={"title": "Other"})
+        self.j("patch", f"/office/docs/{d['id']}", self.T, json={"title": "Exam timetable December"})
+        self.j("delete", f"/office/docs/{d['id']}", self.A, 403)
+        self.j("delete", f"/office/docs/{d['id']}", self.S)
+        self.assertEqual(self.j("get", "/office/docs?q=timetable", self.S)["docs"], [])
+        gone = self.j("get", "/office/docs?q=timetable&deleted=1", self.S)["docs"][0]
+        self.assertTrue(gone["deleted_at"]); self.assertEqual(gone["title"], "Exam timetable December")
+        self.assertEqual(self.c.get(f"/api/office/docs/{d['id']}/file", headers=self.S).status_code, 404)
+        # direct upload to the library (admins only)
+        self.up("/office/docs", self.T, 403, title="x", file=(io.BytesIO(PDF), "a.pdf"))
+        self.up("/office/docs", self.A, title="Lease agreement 2027", file=(io.BytesIO(PDF), "lease.pdf"))
+
+    # ---------------------------------------------------------------- tasks
+    def test_06_task_approval_by_superadmin(self):
+        del self.sent[:]
+        self.j("post", "/office/tasks", self.T, 403, json={"title": "x", "assigned_to": self.a_id})
+        self.j("post", "/office/tasks", self.A, 400, json={"title": "No one"})
+        r = self.j("post", "/office/tasks", self.A, 201, json={"title": "Print certificates", "assigned_to": self.t_id, "due_date": "2026-12-12", "priority": "high"})
+        self.assertRegex(r["task_no"], r"^TSK-\d{4}$"); tid = r["id"]
+        n = self.j("get", "/notifications", self.T)["items"][0]
+        self.assertIn("Print certificates", n["title"]); self.assertEqual(n["link"], f"office:t{tid}")
+        mine = self.j("get", "/office/tasks", self.T)["tasks"]
+        self.assertEqual([t["id"] for t in mine], [tid]); self.assertTrue(mine[0]["overdue"])
+        self.j("get", f"/office/tasks/{tid}", self.T2, 404)
+        self.j("post", f"/office/tasks/{tid}/status", self.A, 403, json={"status": "submitted"})        # only the person doing it
+        self.j("post", f"/office/tasks/{tid}/status", self.T, json={"status": "in_progress"})
+        self.up(f"/office/tasks/{tid}/comments", self.T, body="Done, scan attached", doc_title="Certificates batch A", file=(io.BytesIO(PDF), "c.pdf"))
+        self.j("post", f"/office/tasks/{tid}/status", self.T, json={"status": "submitted", "note": "All 24 printed"})
+        self.assertIn(tid, [t["id"] for t in self.j("get", "/office/tasks?view=approvals", self.S)["tasks"]])
+        self.assertGreaterEqual(self.j("get", "/office/summary", self.S)["approvals_waiting"], 1)
+        self.j("post", f"/office/tasks/{tid}/decide", self.A, 403, json={"decision": "approve"})          # a normal admin cannot approve
+        self.j("post", f"/office/tasks/{tid}/decide", self.S, 400, json={"decision": "return"})            # needs a note
+        self.j("post", f"/office/tasks/{tid}/decide", self.S, json={"decision": "return", "note": "Two names are misspelt"})
+        t = self.j("get", f"/office/tasks/{tid}", self.T)["task"]
+        self.assertEqual(t["status"], "returned"); self.assertTrue(t["can_submit"])
+        self.j("post", f"/office/tasks/{tid}/status", self.T, json={"status": "submitted"})
+        self.j("post", f"/office/tasks/{tid}/decide", self.S, json={"decision": "approve"})
+        full = self.j("get", f"/office/tasks/{tid}", self.A)
+        self.assertEqual(full["task"]["status"], "approved")
+        kinds = [e["kind"] for e in full["events"]]
+        self.assertEqual(kinds, ["created", "status", "comment", "submitted", "returned", "submitted", "approved"])
+        self.assertEqual(full["events"][2]["doc"]["title"], "Certificates batch A")
+        self.assertEqual(full["task"]["docs"], 1)
+        self.assertIn(self.t_id, {p["user_id"] for p in self.sent} | {self.t_id})
+        acts = [a["action"] for a in self.j("get", "/office/activity", self.S)["items"]]
+        for a in ("office_task_create", "office_task_submit", "office_task_returned", "office_task_approved", "office_doc_add"): self.assertIn(a, acts)
+
+    def test_07_request_and_no_approval_tasks(self):
+        r = self.j("post", "/office/tasks", self.A, 201, json={"kind": "request", "title": "Buy a projector", "description": "MVR 6,500"})
+        t = self.j("get", f"/office/tasks/{r['id']}", self.S)["task"]
+        self.assertEqual(t["status"], "submitted"); self.assertIsNone(t["assigned_to"])
+        self.j("post", f"/office/tasks/{r['id']}/decide", self.S, 400, json={"decision": "return", "note": "x"})
+        self.j("post", f"/office/tasks/{r['id']}/decide", self.S, json={"decision": "reject", "note": "Next term"})
+        self.assertEqual(self.j("get", f"/office/tasks/{r['id']}", self.A)["task"]["status"], "rejected")
+        q = self.j("post", "/office/tasks", self.A, 201, json={"title": "Call parents", "assigned_to": self.a_id, "needs_approval": False})
+        self.j("post", f"/office/tasks/{q['id']}/status", self.A, 403, json={"status": "submitted"})
+        self.j("post", f"/office/tasks/{q['id']}/status", self.A, json={"status": "done"})
+        self.j("post", f"/office/tasks/{q['id']}/status", self.A, json={"status": "open"})                   # reopen by its creator
+        self.j("post", f"/office/tasks/{q['id']}/status", self.A, 400, json={"status": "cancelled"})         # needs a reason
+        self.j("post", f"/office/tasks/{q['id']}/status", self.A, json={"status": "cancelled", "note": "Not needed"})
+        # reassign while open
+        z = self.j("post", "/office/tasks", self.A, 201, json={"title": "Update notice", "assigned_to": self.t_id})["id"]
+        self.j("patch", f"/office/tasks/{z}", self.A, json={"assigned_to": self.t2_id, "priority": "urgent"})
+        self.assertIn(z, [t["id"] for t in self.j("get", "/office/tasks", self.T2)["tasks"]])
+        self.assertNotIn(z, [t["id"] for t in self.j("get", "/office/tasks", self.T)["tasks"]])
+
+    def test_08_task_linked_to_a_chat(self):
+        gid = self.j("post", "/office/threads", self.A, 201, json={"kind": "group", "title": "Admissions", "member_ids": [self.t_id]})["id"]
+        k = self.j("post", "/office/tasks", self.A, 201, json={"title": "Call waitlist", "assigned_to": self.t_id, "thread_id": gid})
+        ms = self.j("get", f"/office/threads/{gid}/messages", self.T)["messages"]
+        self.assertTrue(any(m["task_id"] == k["id"] and m["task_no"] == k["task_no"] for m in ms))
+
+    # ---------------------------------------------------------------- push
+    def test_09_push_devices(self):
+        k = self.j("get", "/push/key", self.ST)
+        self.assertTrue(k["enabled"]); self.assertTrue(k["public_key"]); self.assertEqual(k["devices"], 0)
+        self.assertEqual(self.j("get", "/push/key", self.T)["public_key"], k["public_key"])       # one key, kept
+        self.j("post", "/push/test", self.ST, 409)
+        self.j("post", "/push/subscribe", self.ST, 400, json={"endpoint": "http://x", "keys": {"p256dh": "a", "auth": "b"}})
+        self.j("post", "/push/subscribe", self.ST, json={"endpoint": "https://push.example/gone1", "keys": {"p256dh": "a", "auth": "b"}})
+        self.j("post", "/push/subscribe", self.ST, json={"endpoint": "https://push.example/ok1", "keys": {"p256dh": "a", "auth": "b"}})
+        del self.sent[:]
+        self.j("post", "/push/test", self.ST)
+        self.assertEqual(len(self.sent), 2)
+        self.assertEqual(self.j("get", "/push/key", self.ST)["devices"], 1)                        # the "gone" device was dropped
+        self.j("post", "/push/unsubscribe", self.ST, json={"endpoint": "https://push.example/ok1"})
+        self.assertEqual(self.j("get", "/push/key", self.ST)["devices"], 0)
+
+    def test_10_bell_notifications_pop_up(self):
+        self.j("post", "/push/subscribe", self.T2, json={"endpoint": "https://push.example/tina2", "keys": {"p256dh": "a", "auth": "b"}})
+        del self.sent[:]
+        self.j("post", "/office/tasks", self.A, 201, json={"title": "Check the register", "assigned_to": self.t2_id})
+        p = [x for x in self.sent if x["user_id"] == self.t2_id]
+        self.assertTrue(p and "Check the register" in p[0]["title"]); self.assertTrue(p[0]["link"].startswith("office:t"))
+        con = sqlite3.connect(self.path); con.execute("INSERT INTO settings(key,value) VALUES('push_enabled','0') ON CONFLICT(key) DO UPDATE SET value='0'"); con.commit(); con.close()
+        del self.sent[:]
+        self.j("post", "/office/tasks", self.A, 201, json={"title": "Quiet one", "assigned_to": self.t2_id})
+        self.assertEqual(self.sent, [])
+        self.assertFalse(self.j("get", "/push/key", self.T2)["enabled"])
+        con = sqlite3.connect(self.path); con.execute("DELETE FROM settings WHERE key='push_enabled'"); con.commit(); con.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

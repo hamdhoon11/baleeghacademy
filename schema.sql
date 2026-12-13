@@ -717,3 +717,105 @@ CREATE TABLE IF NOT EXISTS fee_notes (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (student_id, batch_id)
 );
+
+-- v0.8.69: Office (office.py). Admin chats (teachers can be added), tasks with superadmin approval, and the office documents library.
+CREATE TABLE IF NOT EXISTS office_threads (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL CHECK (kind IN ('admins','group','direct')),   -- admins = every admin with the Office area, no member rows needed
+  title TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  last_message_at TEXT,
+  archived_at TEXT
+);
+CREATE TABLE IF NOT EXISTS office_members (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  thread_id INTEGER NOT NULL REFERENCES office_threads(id),
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  added_by INTEGER REFERENCES users(id),
+  added_at TEXT NOT NULL DEFAULT (datetime('now')),
+  removed_at TEXT,                     -- a removed member keeps nothing: they stop seeing the conversation
+  UNIQUE (thread_id, user_id)
+);
+-- read marks and mute per person, also for the Admins conversation (which has no member rows)
+CREATE TABLE IF NOT EXISTS office_reads (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  thread_id INTEGER NOT NULL REFERENCES office_threads(id),
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  last_read_id INTEGER NOT NULL DEFAULT 0,
+  muted INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (thread_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS office_docs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  doc_no TEXT NOT NULL UNIQUE,         -- DOC-2026-0001: the number to quote when asking about a document
+  title TEXT NOT NULL,                 -- the name the sender gave it (required)
+  file TEXT,                           -- stored file key, private area "learning"; NULL once deleted
+  file_name TEXT NOT NULL,             -- the original file name
+  size_bytes INTEGER,
+  thread_id INTEGER REFERENCES office_threads(id),
+  task_id INTEGER,                     -- office_tasks.id when sent on a task
+  uploaded_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  renamed_at TEXT,
+  deleted_at TEXT,
+  deleted_by INTEGER REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS office_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  thread_id INTEGER NOT NULL REFERENCES office_threads(id),
+  user_id INTEGER REFERENCES users(id),
+  kind TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text','system')),
+  body TEXT,
+  doc_id INTEGER REFERENCES office_docs(id),
+  task_id INTEGER,                     -- a message that points at a task
+  reply_to INTEGER,
+  edited_at TEXT,
+  deleted_at TEXT,
+  deleted_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_office_messages_thread ON office_messages(thread_id, id);
+CREATE TABLE IF NOT EXISTS office_tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_no TEXT NOT NULL UNIQUE,        -- TSK-0001
+  kind TEXT NOT NULL DEFAULT 'task' CHECK (kind IN ('task','request')),   -- request = asking the superadmin to approve something
+  title TEXT NOT NULL,
+  description TEXT,
+  assigned_to INTEGER REFERENCES users(id),
+  created_by INTEGER NOT NULL REFERENCES users(id),
+  priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('low','normal','high','urgent')),
+  due_date TEXT,
+  needs_approval INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','in_progress','submitted','approved','returned','done','cancelled','rejected')),
+  thread_id INTEGER REFERENCES office_threads(id),
+  submitted_at TEXT,
+  decided_by INTEGER REFERENCES users(id),
+  decided_at TEXT,
+  decision_note TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS office_task_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER NOT NULL REFERENCES office_tasks(id),
+  user_id INTEGER REFERENCES users(id),
+  kind TEXT NOT NULL,                  -- created, comment, status, assigned, edited, submitted, approved, returned, rejected, cancelled, document
+  note TEXT,
+  doc_id INTEGER REFERENCES office_docs(id),
+  at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_office_task_events ON office_task_events(task_id, id);
+
+-- v0.8.69: phone and computer pop-up notifications (push.py). One row per device that said yes.
+CREATE TABLE IF NOT EXISTS push_subs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  device TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  last_ok_at TEXT,
+  fails INTEGER NOT NULL DEFAULT 0
+);

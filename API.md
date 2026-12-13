@@ -468,3 +468,40 @@ Setting `waitlist_message_template` (Admissions). The batch is changed with the 
 
 ## v0.8.68
 `GET /finance/income-statement` (and `.xlsx`, `.pdf`, `/finance/registry.xlsx`) take `?basis=fee_month` (default: a payment counts in its invoice's fee month; registration fees in the month paid) or `?basis=paid` (the month paid). The answer has `basis`.
+
+## v0.8.69: Office (office.py) and phone pop-ups (push.py)
+Admins need the area `office`; every teacher may call the Office routes but only reaches their own conversations, documents and tasks. "super" = the superadmin.
+
+| Method | Path | Who | Purpose |
+|---|---|---|---|
+| GET | /office/summary | admin, teacher | unread_messages, my_open_tasks, approvals_waiting (super), badge |
+| GET | /office/people | admin, teacher | admins with Office (+ teachers for admins): who can be added or given tasks |
+| GET | /office/threads | admin, teacher | my conversations with unread counts; `?all=1` (super) every conversation; `?archived=1` closed groups too |
+| POST | /office/threads | admin, teacher | `{kind: group, title, member_ids}` (admins) or `{kind: direct, member_ids: [id]}` (a teacher: admins only). An existing direct chat is returned |
+| PATCH | /office/threads/<id> | admin in the group, or super | `{title}`, `{archived}` |
+| POST | /office/threads/<id>/members | admin in the group, or super | `{user_ids}` |
+| DELETE | /office/threads/<id>/members/<uid> | admin in the group; anyone for themselves | remove or leave |
+| POST | /office/threads/<id>/mute | member | `{muted}`: no pop-ups from it |
+| GET | /office/threads/<id>/messages | member, or super (read only) | latest 60, `?before=`, `?after=`; marks read (not with `?peek=1`); `signature` for polling |
+| POST | /office/threads/<id>/messages | member | JSON `{body, reply_to}` or multipart with `file` and **`doc_title` (required with a file)** → `{id, doc_id, doc_no}` |
+| PATCH/DELETE | /office/messages/<id> | own; delete also super | the document stays in Files |
+| GET | /office/docs | admin (all), teacher (own chats and tasks) | `?q= &from= &to= &thread_id= &task_id= &uploaded_by= &deleted=1 (super)` |
+| POST | /office/docs | admin (office) | multipart `{file, title}` straight into Files |
+| GET | /office/docs/<id> | as above | the document and (admins) who opened, renamed, deleted it |
+| GET | /office/docs/<id>/file | as above | `?download=1`; named `DOC-YYYY-NNNN <title>.<ext>`; each call logs `office_doc_open` |
+| PATCH | /office/docs/<id> | the sender or super | `{title}` |
+| DELETE | /office/docs/<id> | super | file removed, record kept |
+| GET | /office/tasks | admin, teacher (own) | `?view=all\|mine\|created\|approvals &status=active\|closed\|<status> &assigned_to= &q=` |
+| POST | /office/tasks | admin (office) | `{kind: task\|request, title, description, assigned_to, priority, due_date, needs_approval, thread_id}` → `{id, task_no}` |
+| GET | /office/tasks/<id> | as above | the task with `can_*` flags and its history (events with documents) |
+| PATCH | /office/tasks/<id> | creator or super, while open | title, description, assigned_to, priority, due_date, needs_approval |
+| POST | /office/tasks/<id>/status | see flags | `{status: in_progress\|submitted\|done\|cancelled\|open, note}` (cancel needs a note) |
+| POST | /office/tasks/<id>/decide | super | `{decision: approve\|return\|reject, note}` (return and reject need a note; requests cannot be returned) |
+| POST | /office/tasks/<id>/comments | anyone on the task | JSON `{body}` or multipart with `file` + `doc_title` |
+| GET | /office/activity | admin (office) | the `office_*` rows of the activity log |
+| GET | /push/key | everyone | `{enabled, public_key, devices}` |
+| POST | /push/subscribe | everyone | the browser's subscription JSON (`endpoint`, `keys.p256dh`, `keys.auth`) + `device` |
+| POST | /push/unsubscribe | everyone | `{endpoint}` |
+| POST | /push/test | everyone | a test pop-up to my devices (409 when none) |
+
+Notification links: `office:c<conversation id>`, `office:t<task id>`. A pop-up opens `/?n=<link>#<tab>`.

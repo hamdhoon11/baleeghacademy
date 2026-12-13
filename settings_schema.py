@@ -63,6 +63,8 @@ GROUPS = [
     ]),
     ("notifications", "Notifications and reminders", "In-app messages for students, teachers and admins. A daily run (07:30 Maldives time) sends the fee and assignment reminders; 0 turns a reminder off.", [
         S("notify_enabled", "bool", "1", "Notifications on", "Turn off to stop creating any new notification (existing ones stay visible)."),
+        # v0.8.69: phone pop-ups (Web Push). Each person still turns them on per device.
+        S("push_enabled", "bool", "1", "Pop-up notifications on phones", "When on, anyone can turn on pop-ups on their phone or computer (Office -> Phone notifications). iPhone needs the portal added to the Home Screen first."),
         S("remind_fee_days_before", "number", "5", "Fee due soon: remind students this many days before the due date",
           "v0.8.48: also how long the 'settle before the due date' banner shows on the student's Home and in Fees -> Reminders (WhatsApp).", min=0, max=14),
         S("remind_overdue_every_days", "number", "7", "Overdue fee: remind students every this many days", "The first reminder is sent the day after the due date.", min=0, max=60),
@@ -81,9 +83,9 @@ SETTING_KEYS = tuple(SETTINGS)
 # permissions = NULL on a user means "everything their role has" (a full admin for admins). A list means only those areas.
 # The server uses this list to decide which tabs a person sees AND to refuse every request outside it.
 AREAS = ("admissions", "courses", "batches", "classroom", "people", "enrollments", "fees", "settings", "audit", "tutorials",
-         "assignments", "progress", "materials", "create_tutorials", "submit_tutorial_work", "class_links", "recordings", "add_recordings", "student_information", "teacher_information", "edit_grades", "cancel_class", "finance", "staff_room", "write_posts")
+         "assignments", "progress", "materials", "create_tutorials", "submit_tutorial_work", "class_links", "recordings", "add_recordings", "student_information", "teacher_information", "edit_grades", "cancel_class", "finance", "staff_room", "write_posts", "office")
 ROLE_AREAS = {
-    "admin": ("admissions", "courses", "batches", "classroom", "people", "enrollments", "fees", "settings", "audit", "tutorials", "create_tutorials", "class_links", "add_recordings", "student_information", "teacher_information", "finance", "staff_room", "write_posts"),
+    "admin": ("admissions", "courses", "batches", "classroom", "people", "enrollments", "fees", "settings", "audit", "tutorials", "create_tutorials", "class_links", "add_recordings", "student_information", "teacher_information", "finance", "staff_room", "write_posts", "office"),
     "teacher": ("classroom", "tutorials", "create_tutorials", "class_links", "add_recordings", "edit_grades", "cancel_class", "staff_room", "write_posts"),
     "student": ("assignments", "progress", "materials", "recordings", "fees", "tutorials", "submit_tutorial_work"),
 }
@@ -103,12 +105,15 @@ ROLE_AREAS = {
 # "staff_room" (teachers, admins; v0.8.58) opens the Teachers' room: the staff chat and the teachers' guide. Part of "everything" for both roles.
 # Who moderates it is not an area: an admin marks a teacher as head teacher there (teachers.is_head).
 # "write_posts" (teachers, admins; v0.8.63) lets a person post on the Notice board: admins to anyone, teachers to batches they teach.
+# "office" (admins; v0.8.69) opens the Office: admin chats, tasks and the office documents library. Part of a full admin's "everything"; a
+# limited admin needs it ticked. Teachers need no area: every teacher has the Office tab and sees only the chats they were added to and the
+# tasks given to them, so an admin can always reach any teacher there. Only the superadmin approves tasks.
 # READING the Notice board needs no area: the "posts" tab is open to everyone, like Home.
 OPT_IN = {"teacher": ("edit_grades", "cancel_class")}
 # Tabs in the order they are shown. Home, Dashboard and my_information (Session 16, read-only, own data only) need no permission.
 ROLE_TABS = {
-    "admin": ("dashboard", "posts", "admissions", "interest", "courses", "batches", "timetable", "classroom", "tutorials", "staff_room", "people", "student_information", "teacher_information", "enrollments", "online", "fees", "finance", "settings", "audit"),
-    "teacher": ("home", "posts", "timetable", "classroom", "tutorials", "staff_room", "my_files", "my_earnings", "my_information"),
+    "admin": ("dashboard", "office", "posts", "admissions", "interest", "courses", "batches", "timetable", "classroom", "tutorials", "staff_room", "people", "student_information", "teacher_information", "enrollments", "online", "fees", "finance", "settings", "audit"),
+    "teacher": ("home", "office", "posts", "timetable", "classroom", "tutorials", "staff_room", "my_files", "my_earnings", "my_information"),
     "student": ("home", "posts", "timetable", "assignments", "progress", "materials", "recordings", "fees", "tutorials", "my_files", "my_information"),
 }
 TAB_AREA = {a: a for a in AREAS}   # every tab that is not home/dashboard is guarded by the area of the same name
@@ -123,6 +128,8 @@ TAB_ANY = {("admin", "timetable"): ("batches", "classroom"), ("student", "my_fil
 # v0.8.47: tabs only a full admin (no permission limit) ever gets; there is no area to tick for them.
 # v0.8.48: empty. Every admin may see "Who's online"; only the superadmin may act on it (checked by the server on every action).
 FULL_ONLY = set()
+# v0.8.69: tabs a role always has, whatever its permission list
+ALWAYS = {("teacher", "office")}
 
 
 def tabs_for(role, perms):
@@ -130,6 +137,7 @@ def tabs_for(role, perms):
     def ok(t):
         if perms is None: return True
         if (role, t) in FULL_ONLY: return False
+        if (role, t) in ALWAYS: return True
         if (role, t) in TAB_ANY: return any(a in perms for a in TAB_ANY[(role, t)])
         return t not in TAB_AREA or TAB_AREA[t] in perms
     return [t for t in ROLE_TABS.get(role, ()) if ok(t)]
