@@ -1424,10 +1424,12 @@ def create_app(config=None):
         return reportpdf.send(pdf, filename)
     app.extensions["pdf"] = pdf_response
     presence.register(app, ns)   # v0.8.47: who is online; sign out, pause, suspend (full admins only)
+    import push; push.register(app, ns)   # v0.8.70: phone pop-ups (must come before notify: notify hands every new notification to it)
     import notify
     notify.register(app, ns, lambda: app.config["NOW"]() if app.config.get("NOW") else dt.datetime.now(MVT))   # Session 28: notifications (must come first: the modules below call ns.notify)
     learning.register(app, ns)
-    import staffroom; staffroom.register(app, ns)   # v0.8.58: Teachers' room (chat and teachers' guide)
+    import staffroom; staffroom.register(app, ns)
+    import office; office.register(app, ns)   # v0.8.70: Office (admin chats, tasks with superadmin approval, office documents)   # v0.8.58: Teachers' room (chat and teachers' guide)
     import interest; interest.register(app, ns)   # v0.8.60: Interest list (people who want to join a batch)
     import posts; posts.register(app, ns)   # v0.8.63: Notice board (posts, announcements, videos, comments, seen by)
     import filecheck

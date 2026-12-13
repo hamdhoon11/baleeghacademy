@@ -37,7 +37,10 @@ LABELS = {"users": "Teacher and student accounts", "students": "Student profiles
           "teacher_earnings": "Teacher earnings", "teacher_payments": "Payments to teachers", "stored_files": "Files stored in the database",
           "password_help": "Password requests", "rate_hits": "Attempt counters",
           "staff_messages": "Teachers' room messages", "staff_folders": "Teachers' guide folders", "staff_files": "Teachers' guide files", "interest_list": "Interest list",
-          "posts": "Notice board posts", "post_files": "Notice board files", "post_reads": "Notice board read marks", "post_comments": "Notice board comments", "fee_notes": "Fee comments"}
+          "posts": "Notice board posts", "post_files": "Notice board files", "post_reads": "Notice board read marks", "post_comments": "Notice board comments", "fee_notes": "Fee comments",
+          "office_threads": "Office conversations", "office_members": "Office conversation members", "office_reads": "Office read marks",
+          "office_messages": "Office messages", "office_docs": "Office documents", "office_tasks": "Office tasks", "office_task_events": "Office task history",
+          "push_subs": "Phones with pop-up notifications on"}   # v0.8.70
 
 
 def table_refs(script):

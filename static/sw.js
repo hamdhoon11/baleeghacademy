@@ -4,10 +4,12 @@
    - The page and its scripts are fetched from the network first, so a new version reaches everyone on the next open. The saved copy is used
      only when there is no connection, so the app still opens and says it is offline instead of showing the browser's error page.
    - Other sites (Google Fonts, class links) are left to the browser.
+   - v0.8.70: pop-up notifications (Web Push, push.py). The words arrive encrypted from the push service; tapping one opens the portal at the
+     message or task (or focuses an open portal window and sends it there).
    Change VERSION when this file changes; old saved copies are then deleted. */
-const VERSION = "v0.8.68";
+const VERSION = "v0.8.70";
 const CACHE = "portal-shell-" + VERSION;
-const SHELL = ["/", "/ui.js", "/learning.js", "/fees.js", "/admin.js", "/notify.js", "/staffroom.js", "/posts.js", "/i18n/en.json",
+const SHELL = ["/", "/ui.js", "/learning.js", "/fees.js", "/admin.js", "/notify.js", "/staffroom.js", "/posts.js", "/interest.js", "/office.js", "/i18n/en.json",
                "/icons/icon-192.png", "/icons/icon-512.png", "/icons/apple-touch-icon.png"];
 
 const OFFLINE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -44,4 +46,24 @@ self.addEventListener("fetch", e => {
     if (r.ok && r.type === "basic") { const copy = r.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
     return r;
   }).catch(async () => (await caches.match(req, {ignoreSearch: true})) || Response.error()));
+});
+
+// ---------- v0.8.70: pop-up notifications ----------
+self.addEventListener("push", e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (_) { d = {title: e.data ? e.data.text() : ""}; }
+  const title = d.title || "Baleegh Academy";
+  e.waitUntil(self.registration.showNotification(title, {
+    body: d.body || "", tag: d.tag || undefined, renotify: !!d.tag, icon: "/icons/icon-192.png", badge: "/icons/icon-192.png",
+    data: {url: d.url || "/", link: d.link || ""}}));
+});
+
+self.addEventListener("notificationclick", e => {
+  e.notification.close();
+  const {url, link} = e.notification.data || {};
+  e.waitUntil(self.clients.matchAll({type: "window", includeUncontrolled: true}).then(list => {
+    const open = list.find(c => new URL(c.url).origin === self.location.origin);
+    if (open) { if (link) open.postMessage({type: "open-link", link}); return open.focus(); }
+    return self.clients.openWindow(url || "/");
+  }));
 });
