@@ -160,7 +160,8 @@ The same rows are in the main Activity log.
 - **Updated tests:**
   - `test_permissions`: the tab lists now include Office, and the People editor has the Office box;
   - `test_v0861`: the remove-a-person plan has a decision for every new table;
-  - `test_session41` (Clear portal data) and `test_session50` (pyproject lists `pywebpush`) were updated to match.
+  - `test_session41` (Clear portal data) and `test_session50` (pyproject) are unchanged: they pass now that the new tables have labels
+    and `pywebpush` is in `pyproject.toml`.
 - **Push delivery checked offline:**
   - a message was encrypted with the portal's keys exactly as it is sent to Google;
   - decrypted with a phone's key, it gave back the same words;
