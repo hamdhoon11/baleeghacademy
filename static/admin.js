@@ -294,7 +294,12 @@ views.admissions = async () => {
   mount(() => {
     $("#af").onchange = e => { S.filter = e.target.value; S.result = null; if (S.sel) closeDetail({sel: null}); render(); };
     if (a && $("#ab") && a.batch_id) $("#ab").value = a.batch_id;
-    if (full) onSubmit("fa", () => api("/applications/" + a.id, "PATCH", {full_name: val("fa_n"), date_of_birth: val("fa_d"), phone: val("fa_p"), email: val("fa_e"), island: nv("fa_i"), grade: nv("fa_g"), course_id: val("fa_c"), batch_id: nv("fa_b"), guardian_name: nv("fa_gn"), guardian_relationship: nv("fa_gr"), guardian_phone: nv("fa_gp")}));
+    if (full) onSubmit("fa", () => {
+      const body = {full_name: val("fa_n"), date_of_birth: val("fa_d"), phone: val("fa_p"), email: val("fa_e"), island: nv("fa_i"), grade: nv("fa_g"), course_id: val("fa_c"), batch_id: nv("fa_b")};
+      // Guardian boxes are only on the form for minors; adults have none, so do not read (or clear) them.
+      if ($("#fa_gn")) Object.assign(body, {guardian_name: nv("fa_gn"), guardian_relationship: nv("fa_gr"), guardian_phone: nv("fa_gp")});
+      return api("/applications/" + a.id, "PATCH", body);
+    });
   });
   const R = S.result ? `<div class="msg ok" role="status"><b>${esc(t("temp_pw"))}:</b> ${esc(S.result.temp_password)}<br><a class="btn sm alt" href="${esc(S.result.whatsapp_link)}" target="_blank" rel="noopener">${t("send_whatsapp")}</a></div>` : "";
   const D = a ? `<div class="panel" data-detail><h2>${esc(a.full_name)} · ${esc(a.ref)}</h2><p>${esc(a.course_name)} ${esc(a.batch_code || "")} · ${esc(a.phone)} · ${esc(a.email)} · ${esc(a.island || "")}<br>${esc(t("date_of_birth"))}: ${esc(a.date_of_birth)} ${a.is_minor ? '<span class="tag">&lt;18</span>' : ""}</p>${full && full.duplicates.length ? `<div class="msg err" role="note"><b>${esc(t("ap_dup_title"))}</b><ul>${full.duplicates.map(x => `<li>${esc(x.label)} · ${esc(x.why.map(w => t("ap_dup_" + w.replace(/ /g, "_"))).join(", "))}${x.kind === "account" ? " · " + esc(t("ap_dup_account")) : ""}</li>`).join("")}</ul></div>` : ""}${a.is_minor ? `<p>${esc(t("guardian_name"))}: ${esc(a.guardian_name)} (${esc(a.guardian_relationship)}) ${esc(a.guardian_phone)}</p>` : ""}${a.reject_reason ? `<p>${esc(a.reject_reason)}</p>` : ""}
