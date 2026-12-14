@@ -119,6 +119,31 @@ dialog.wsheet::backdrop{background:rgba(16,38,43,.45)}
 .wshb:hover,.wshb:focus-visible{background:var(--mist)}.wshb.dg{color:#b3261e}
 .wshb.wcancel{color:var(--ink2);text-align:center;margin-top:.2rem;border-top:1px solid var(--line);border-radius:0 0 10px 10px}
 .winfo{display:flex;gap:.6rem;align-items:center;padding:.35rem 0}
+/* v0.8.76: notes */
+.ofnotes{columns:16rem;column-gap:.8rem}
+.ofn{break-inside:avoid;margin:0 0 .8rem;border-radius:12px;border:1px solid var(--line);background:#fff;padding:.7rem .8rem .5rem;position:relative;box-shadow:0 1px 2px rgba(7,59,69,.06)}
+.ofn.c-yellow{background:#fff6c7;border-color:#efe09a}.ofn.c-green{background:#dcf5e5;border-color:#b5e2c6}.ofn.c-blue{background:#dcecfb;border-color:#b5d3ef}
+.ofn.c-pink{background:#fbe1ea;border-color:#f0bfd0}.ofn.c-purple{background:#ece2fb;border-color:#d3c1f0}
+.ofn.done{opacity:.72}.ofn.done .ofnt{text-decoration:line-through}
+.ofn.hl{box-shadow:0 0 0 3px var(--sun)}
+.ofnt{font-weight:700;margin:0 1.8rem .3rem 0;font-size:1rem;overflow-wrap:anywhere}
+.ofnb{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.93rem;line-height:1.45;max-height:22rem;overflow:hidden}
+.ofnb .ck{display:flex!important;flex-direction:row!important;gap:.5rem;align-items:flex-start;margin:.2rem 0;cursor:pointer;font-weight:400;font-size:inherit;color:inherit}
+.ofnb .ck input{display:inline-block;margin:.15rem 0 0;width:18px!important;height:18px;min-height:0;flex:none;padding:0}
+.ofnb .ck span{flex:1;min-width:0}
+.ofnb .ck.on span{text-decoration:line-through;color:var(--ink2)}
+.ofnpin{position:absolute;top:.35rem;inset-inline-end:.35rem;width:34px;height:34px;border-radius:50%;border:0;background:none;cursor:pointer;font-size:1rem;opacity:.45}
+.ofnpin[aria-pressed=true]{opacity:1}.ofnpin:hover{background:rgba(0,0,0,.06)}
+.ofnm{display:flex;flex-wrap:wrap;gap:.3rem;align-items:center;margin:.45rem 0 .1rem;font-size:.75rem;color:var(--ink2)}
+.ofchip{display:inline-flex;align-items:center;gap:.2rem;padding:.08rem .45rem;border-radius:20px;background:rgba(0,0,0,.06);font-size:.74rem}
+.ofchip.late{background:#fde2df;color:#8e1d14;font-weight:700}.ofchip.today{background:#fff0c2;color:#6b4e00;font-weight:700}
+.ofna{display:flex;gap:.1rem;justify-content:flex-end;margin-top:.2rem}
+.ofna button{border:0;background:none;cursor:pointer;font:inherit;font-size:.82rem;color:var(--lagoon);padding:.35rem .5rem;border-radius:8px;min-height:36px}
+.ofna button:hover{background:rgba(0,0,0,.06)}.ofna .dg{color:#b3261e}
+.ofquick{display:block;width:100%;max-width:36rem;margin:0 auto 1rem;text-align:start;border:1px solid var(--line);border-radius:12px;background:#fff;padding:.8rem 1rem;font:inherit;color:var(--ink2);cursor:text;box-shadow:0 1px 3px rgba(7,59,69,.08)}
+.ofseg{display:inline-flex;border:1px solid var(--line);border-radius:20px;overflow:hidden}
+.ofseg button{border:0;background:#fff;padding:.4rem .8rem;font:inherit;font-size:.88rem;cursor:pointer;min-height:38px}
+.ofseg button[aria-pressed=true]{background:var(--lagoon);color:#fff}
 /* v0.8.74: the Teachers' room chat (staffroom.js) uses the same styles */
 .srapp{grid-template-columns:1fr}
 .wpinbar:empty{display:none}
@@ -802,6 +827,88 @@ DO.ofUrgentSet = async d => {
   await api("/office/urgent-senders", "POST", {user_id: +d.id, allowed: d.on === "1"}); flash(t("saved"), true);
 };
 
+/* ---------------- notes (v0.8.76, admins) ----------------
+   Cards like sticky notes. Private (🔒 only me) or shared with every admin (👥). Lines "[ ] ..." become tick boxes on the card.
+   Done / Reopen; pin; colour; due date (reminded on the day by the daily reminder run). OF.nst = open|done|all, OF.nsc = all|mine|shared. */
+const OF_NCOL = [["plain", "White"], ["yellow", "Yellow"], ["green", "Green"], ["blue", "Blue"], ["pink", "Pink"], ["purple", "Purple"]];
+function ofNoteBody(n) {
+  if (!n.body) return "";
+  let k = -1;
+  return n.body.split("\n").map(l => {
+    const m = l.match(/^\s*\[( |x|X)\]\s(.*)$/);
+    if (!m) return `<span>${ofLinks(l)}</span>`;
+    k++; const on = m[1] !== " ";
+    return `<label class="ck${on ? " on" : ""}"><input type="checkbox" data-note="${n.id}" data-item="${k}" ${on ? "checked" : ""}><span dir="auto">${ofLinks(m[2])}</span></label>`;
+  }).join("\n").replace(/\n(?=<label)|(<\/label>)\n/g, "$1");
+}
+function ofNoteCard(n) {
+  const due = n.due_date ? `<span class="ofchip${n.overdue ? " late" : n.due_today ? " today" : ""}">📅 ${esc(n.overdue ? t("Overdue") + " · " : n.due_today ? t("Today") + " · " : "")}${esc(n.due_date)}</span>` : "";
+  const prog = n.checks ? `<span class="ofchip ofprog">☑ ${n.checked}/${n.checks}</span>` : "";
+  const who = n.mine ? (n.updated_by && n.updated_by !== n.created_by && n.editor ? t("edited by") + " " + n.editor : "") : t("by") + " " + n.writer + (n.updated_by && n.updated_by !== n.created_by && n.editor ? " · " + t("edited by") + " " + n.editor : "");
+  return `<article class="ofn c-${esc(n.color)}${n.status === "done" ? " done" : ""}" id="ofn${n.id}">
+    <button type="button" class="ofnpin" data-do="ofNotePin" data-id="${n.id}" data-on="${n.pinned ? 0 : 1}" aria-pressed="${n.pinned}" aria-label="${esc(t(n.pinned ? "Unpin" : "Pin"))}">📌</button>
+    ${n.title ? `<h3 class="ofnt" dir="auto">${esc(n.title)}</h3>` : `<div class="ofnt"></div>`}
+    <div class="ofnb" dir="auto">${ofNoteBody(n)}</div>
+    <div class="ofnm">${due}${prog}<span class="ofchip">${n.shared ? "👥 " + esc(t("Shared with admins")) : "🔒 " + esc(t("Only me"))}</span>
+      ${n.status === "done" ? `<span class="ofchip">✓ ${esc(t("Done"))}${n.doner ? " · " + esc(n.doner) : ""}</span>` : ""}
+      <span>${esc(who)}${who ? " · " : ""}${ofTime(n.updated_at || n.created_at)}</span></div>
+    <div class="ofna"><button type="button" data-do="ofNoteDone" data-id="${n.id}" data-to="${n.status === "done" ? "open" : "done"}">${esc(t(n.status === "done" ? "Reopen" : "Mark done"))}</button>
+      <button type="button" data-do="ofNoteEdit" data-id="${n.id}">${esc(t("edit"))}</button>
+      ${n.can_delete ? `<button type="button" class="dg" data-do="ofNoteDel" data-id="${n.id}">${esc(t("delete"))}</button>` : ""}</div></article>`;
+}
+async function ofNotes() {
+  const q = new URLSearchParams({status: OF.nst || "open", scope: OF.nsc || "all"}); if (OF.nq) q.set("q", OF.nq);
+  const j = await api("/office/notes?" + q); OF.notes = j.notes;
+  mount(() => {
+    document.querySelectorAll(".ofnb input[type=checkbox][data-note]").forEach(cb => cb.onchange = async () => {
+      cb.disabled = true;
+      try {
+        await api(`/office/notes/${cb.dataset.note}/check`, "POST", {item: +cb.dataset.item, done: cb.checked}); cb.closest(".ck").classList.toggle("on", cb.checked);
+        const card = cb.closest(".ofn"), all = card.querySelectorAll(".ck input"), pr = card.querySelector(".ofprog");
+        if (pr) pr.textContent = `☑ ${[...all].filter(x => x.checked).length}/${all.length}`;
+      }
+      catch (x) { cb.checked = !cb.checked; flash(x.message); render(); } finally { cb.disabled = false; }
+    });
+    const f = $("#ofn_f"); if (f) f.onsubmit = e => { e.preventDefault(); OF.nq = val("ofn_q"); render(); };
+    const sc = $("#ofn_sc"); if (sc) { sc.value = OF.nsc || "all"; sc.onchange = () => { OF.nsc = sc.value; render(); }; }
+    if (OF.noteHL) { const el = document.getElementById("ofn" + OF.noteHL); OF.noteHL = null; if (el) { el.scrollIntoView({block: "center"}); el.classList.add("hl"); setTimeout(() => el.classList.remove("hl"), 2500); } }
+  });
+  const st = OF.nst || "open", c = j.counts;
+  const seg = [["open", t("Open") + ` (${c.open})`], ["done", t("Done") + ` (${c.done})`], ["all", t("All")]].map(([k, l]) => `<button type="button" data-do="ofNoteSt" data-k="${k}" aria-pressed="${st === k}">${esc(l)}</button>`).join("");
+  return `<button type="button" class="ofquick" data-do="ofNoteNew">✎ ${esc(t("Take a note…"))}</button>
+    <div class="panel"><form id="ofn_f" class="rowflex"><span class="ofseg" role="group" aria-label="${esc(t("Status"))}">${seg}</span>
+      ${field("ofn_sc", "Show", "", [["all", t("All my notes and shared notes")], ["mine", t("Only my private notes")], ["shared", t("Only shared notes")]])}
+      <label>${esc(t("search"))}<input id="ofn_q" type="search" value="${esc(OF.nq || "")}"></label><button class="btn alt">${esc(t("search"))}</button></form>
+      ${c.due ? `<p class="msg err m0">📅 ${c.due} ${esc(t(c.due === 1 ? "note is due today or overdue" : "notes are due today or overdue"))}</p>` : ""}
+      <p class="hint m0">${esc(t("🔒 Private notes are seen only by you. 👥 Shared notes are seen and edited by every admin, and changes to them are in the activity log. Start a line with [ ] to make a checklist."))}</p></div>
+    <div class="ofnotes">${j.notes.map(ofNoteCard).join("") || `<p class="hint">${esc(t(st === "done" ? "No finished notes." : "No notes yet. Tap “Take a note…” to write one."))}</p>`}</div>`;
+}
+const ofNoteFields = (n = {}) => [{id: "title", label: t("Title"), maxlength: 160, value: n.title || ""},
+  {id: "body", label: t("Note"), type: "textarea", rows: 8, value: n.body || "", hint: t("Start a line with [ ] to make a checklist item, for example: [ ] Call the printer")},
+  ...(n.id && !n.mine ? [] : [{id: "shared", label: t("Who can see it"), type: "select", value: n.shared ? "1" : "0", options: [["0", t("🔒 Only me")], ["1", t("👥 All admins (shared)")]]}]),
+  {id: "color", label: t("Colour"), type: "select", value: n.color || "plain", options: OF_NCOL.map(([k, l]) => [k, t(l)])},
+  {id: "due_date", label: t("Due date (optional)"), type: "date", value: n.due_date || ""},
+  {id: "remind", label: t("Remind me on the due date"), type: "checkbox", value: n.remind !== false},
+  {id: "pinned", label: t("Pin to the top"), type: "checkbox", value: !!n.pinned}];
+const ofNoteOk = v => (v.title || "").trim() || (v.body || "").trim() ? null : t("Write a title or some text");
+DO.ofNoteNew = async () => {
+  const v = await ui.form(t("New note"), ofNoteFields(), {okText: t("Save"), validate: ofNoteOk}); if (!v) return false;
+  await api("/office/notes", "POST", v); flash(t("saved"), true); if ((OF.nst || "open") === "done") OF.nst = "open";
+};
+DO.ofNoteEdit = async d => {
+  const n = (OF.notes || []).find(x => x.id === +d.id); if (!n) return false;
+  const v = await ui.form(t("Edit note"), ofNoteFields(n), {okText: t("Save"), validate: ofNoteOk}); if (!v) return false;
+  await api(`/office/notes/${n.id}`, "PATCH", v); flash(t("saved"), true);
+};
+DO.ofNoteDone = async d => { await api(`/office/notes/${d.id}`, "PATCH", {status: d.to}); flash(t(d.to === "done" ? "Marked done." : "Reopened."), true); };
+DO.ofNotePin = async d => { await api(`/office/notes/${d.id}`, "PATCH", {pinned: d.on === "1"}); };
+DO.ofNoteSt = d => { OF.nst = d.k; };
+DO.ofNoteDel = async d => {
+  const n = (OF.notes || []).find(x => x.id === +d.id);
+  if (!await ui.confirm(t(n && n.shared ? "Delete this shared note for every admin?" : "Delete this note?"), {danger: true, okText: t("delete"), details: [n ? (n.title || (n.body || "").slice(0, 80)) : ""]})) return false;
+  await api(`/office/notes/${d.id}`, "DELETE"); flash(t("deleted"), true);
+};
+
 /* ---------------- activity ---------------- */
 async function ofActivity() {
   const j = await api("/office/activity?limit=300");
@@ -810,7 +917,9 @@ async function ofActivity() {
     office_task_rejected: "declined", office_task_edit: "changed a task", office_task_comment: "commented on a task", office_doc_add: "added a document", office_doc_open: "opened a document",
     office_doc_rename: "renamed a document", office_doc_delete: "deleted a document", office_group_create: "made a group", office_group_rename: "renamed a group", office_group_archive: "closed a group",
     office_group_unarchive: "reopened a group", office_member_add: "added people", office_member_remove: "removed someone", office_chat_start: "started a direct chat", office_message_remove: "removed a message", office_urgent_message: "sent an urgent alert", office_urgent_task: "gave an urgent task",
-    office_urgent_allow: "allowed urgent alerts for", office_urgent_disallow: "stopped urgent alerts for"})[a] || a);
+    office_urgent_allow: "allowed urgent alerts for", office_urgent_disallow: "stopped urgent alerts for",
+    office_note_add: "wrote a shared note", office_note_edit: "changed a shared note", office_note_done: "marked a shared note done", office_note_reopen: "reopened a shared note",
+    office_note_share: "shared a note", office_note_unshare: "made a note private", office_note_check: "ticked a checklist item", office_note_delete: "deleted a shared note"})[a] || a);
   const rows = j.items.map(x => `<tr><td data-label="${esc(t("When"))}">${ofTime(x.at)}</td><td data-label="${esc(t("Who"))}">${esc(x.who || "")}</td><td data-label="${esc(t("What"))}">${esc(words(x.action))}</td>`
     + `<td data-label="${esc(t("Details"))}" dir="auto">${esc(x.detail || "")}${x.old_value || x.new_value ? ` <span class="hint">${esc(x.old_value || "")} → ${esc(x.new_value || "")}</span>` : ""}</td></tr>`).join("");
   return `<div class="panel"><p class="hint">${esc(t("Everything done in the Office: tasks, approvals, documents (including who opened them) and conversations. The full record is also in the Activity log."))}</p>
@@ -822,15 +931,16 @@ async function ofActivity() {
 views.office = async () => {
   const link = S.ofl || window.__pendingLink && String(window.__pendingLink).replace(/^office:/, "");
   if (window.__pendingLink && /^office:/.test(window.__pendingLink)) window.__pendingLink = null;
-  if (link) { S.ofl = null; if (link[0] === "c") { OF.tab = "chats"; S.ofc = +link.slice(1); } else if (link[0] === "t") { OF.tab = "tasks"; OF.task = +link.slice(1); } }
+  if (link) { S.ofl = null; if (link[0] === "n") { OF.tab = "notes"; OF.nst = "open"; OF.noteHL = +link.slice(1); } else if (link[0] === "c") { OF.tab = "chats"; S.ofc = +link.slice(1); } else if (link[0] === "t") { OF.tab = "tasks"; OF.task = +link.slice(1); } }
   const sm = await api("/office/summary"), admin = S.user.role === "admin";
   OF.canUrgent = !!sm.can_urgent;
   const items = [["chats", t("Chats") + (sm.unread_messages ? ` (${sm.unread_messages})` : "")], ["tasks", t("Tasks") + (sm.my_open_tasks ? ` (${sm.my_open_tasks})` : "")],
+    ...(admin ? [["notes", t("Notes") + (sm.notes_due ? ` (${sm.notes_due})` : "")]] : []),
     ...(sm.is_super ? [["approvals", t("Approvals") + (sm.approvals_waiting ? ` (${sm.approvals_waiting})` : "")]] : []), ["files", t("Files")], ...(admin ? [["activity", t("Activity")]] : []), ...(sm.is_super ? [["urgent", t("Urgent alerts")]] : [])];
   if (!items.some(i => i[0] === OF.tab)) OF.tab = "chats";
   const top = `<h1>${esc(t("office"))}</h1><p class="hint ofintro">${esc(t(admin ? "Talk with the admins and teachers, give tasks, get them approved, and keep every document in one place." : "Messages from the office, tasks given to you, and their documents."))}</p>`
     + await PUSH.strip()
     + tabs({id: "of", items, current: OF.tab, label: t("office"), onSelect: k => { OF.tab = k; OF.task = null; OF.older = null; if (k !== "files") OF.fthread = null; }});
-  const body = OF.tab === "tasks" ? await ofTasks(false) : OF.tab === "approvals" ? await ofTasks(true) : OF.tab === "files" ? await ofFiles() : OF.tab === "activity" ? await ofActivity() : OF.tab === "urgent" ? await ofUrgent() : await ofChats();
+  const body = OF.tab === "tasks" ? await ofTasks(false) : OF.tab === "notes" ? await ofNotes() : OF.tab === "approvals" ? await ofTasks(true) : OF.tab === "files" ? await ofFiles() : OF.tab === "activity" ? await ofActivity() : OF.tab === "urgent" ? await ofUrgent() : await ofChats();
   return top + body;
 };

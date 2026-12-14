@@ -313,6 +313,87 @@ class V0870(unittest.TestCase):
         row = {t["id"]: t for t in self.j("get", "/office/threads", self.S)["threads"]}[dm]
         self.assertEqual((row["preview"], row["other_role"]), ("salaam", "teacher"))   # a direct chat needs no name before the text
 
+    # ---------------------------------------------------------------- v0.8.76: notes
+    def test_14_notes_private_and_shared(self):
+        self.j("get", "/office/notes", self.T, 403); self.j("get", "/office/notes", self.L, 403)   # teachers and admins without the Office
+        self.j("post", "/office/notes", self.A, 400, json={"title": " ", "body": ""})
+        p = self.j("post", "/office/notes", self.A, 201, json={"title": "My private idea", "body": "only me"})["id"]
+        sh = self.j("post", "/office/notes", self.A, 201, json={"title": "Exam week plan", "body": "[ ] Book the hall\n[x] Print papers\nnotes", "shared": True, "color": "yellow"})["id"]
+        # the superadmin sees the shared note, never the private one
+        sup = {n["id"]: n for n in self.j("get", "/office/notes", self.S)["notes"]}
+        self.assertIn(sh, sup); self.assertNotIn(p, sup)
+        self.j("patch", f"/office/notes/{p}", self.S, 404, json={"title": "x"})
+        self.assertEqual((sup[sh]["checks"], sup[sh]["checked"], sup[sh]["writer"], sup[sh]["mine"]), (2, 1, "Aisha Admin", False))
+        # another admin edits and ticks the shared note; only the writer makes it private
+        self.j("patch", f"/office/notes/{sh}", self.S, json={"body": "[ ] Book the hall\n[x] Print papers\n[ ] Seat plan"})
+        self.j("post", f"/office/notes/{sh}/check", self.S, json={"item": 0, "done": True})
+        n = {n["id"]: n for n in self.j("get", "/office/notes", self.A)["notes"]}[sh]
+        self.assertEqual(n["body"], "[x] Book the hall\n[x] Print papers\n[ ] Seat plan"); self.assertTrue(n["editor"] and n["editor"] != "Aisha Admin")   # the last editor is shown
+        self.assertEqual((n["checks"], n["checked"]), (3, 2))
+        self.j("post", f"/office/notes/{sh}/check", self.S, 409, json={"item": 9, "done": True})
+        self.j("patch", f"/office/notes/{sh}", self.S, 403, json={"shared": False})
+        # done / reopen, filters, search
+        self.j("patch", f"/office/notes/{sh}", self.S, json={"status": "done"})
+        self.assertNotIn(sh, [x["id"] for x in self.j("get", "/office/notes", self.A)["notes"]])         # the list shows open notes by default
+        d = {x["id"]: x for x in self.j("get", "/office/notes?status=done", self.A)["notes"]}[sh]
+        self.assertTrue(d["done_by"]); self.assertTrue(d["done_at"])
+        self.j("patch", f"/office/notes/{sh}", self.A, json={"status": "open"})
+        self.assertEqual([x["id"] for x in self.j("get", "/office/notes?scope=mine", self.A)["notes"]], [p])
+        self.assertEqual([x["id"] for x in self.j("get", "/office/notes?scope=shared&q=hall", self.A)["notes"]], [sh])
+        # only the writer or the superadmin deletes a shared note; nobody but the writer reaches a private one
+        q = self.j("post", "/office/notes", self.S, 201, json={"title": "Boss note", "shared": True})["id"]
+        self.j("delete", f"/office/notes/{q}", self.A, 403)
+        self.j("delete", f"/office/notes/{sh}", self.S)
+        self.j("delete", f"/office/notes/{p}", self.A)
+        self.assertEqual(self.j("get", "/office/notes?status=all&scope=mine", self.A)["notes"], [])
+        # the activity log has the shared note's history and nothing of the private note
+        acts = self.j("get", "/office/activity", self.S)["items"]
+        txt = " ".join((a["detail"] or "") for a in acts)
+        for a in ("office_note_add", "office_note_edit", "office_note_check", "office_note_done", "office_note_reopen", "office_note_delete"):
+            self.assertIn(a, [x["action"] for x in acts])
+        self.assertNotIn("My private idea", txt); self.assertIn("Exam week plan", txt)
+
+    def test_15_notes_due_reminders(self):
+        # the test clock is 2026-12-13 (Maldives)
+        a = self.j("post", "/office/notes", self.A, 201, json={"title": "Pay the rent", "due_date": "2026-12-13"})["id"]
+        b = self.j("post", "/office/notes", self.A, 201, json={"title": "Renew the domain", "due_date": "2026-12-10", "shared": True})["id"]
+        c_ = self.j("post", "/office/notes", self.A, 201, json={"title": "Later", "due_date": "2026-12-30"})["id"]
+        q = self.j("post", "/office/notes", self.A, 201, json={"title": "Quiet", "due_date": "2026-12-12", "remind": False})["id"]
+        notes = {n["id"]: n for n in self.j("get", "/office/notes", self.A)["notes"]}
+        self.assertTrue(notes[a]["due_today"]); self.assertTrue(notes[b]["overdue"]); self.assertFalse(notes[c_]["overdue"])
+        self.assertGreaterEqual(self.j("get", "/office/summary", self.A)["notes_due"], 2)
+        self.j("post", "/push/subscribe", self.A, json={"endpoint": "https://push.example/aisha-notes", "keys": {"p256dh": "a", "auth": "b"}})
+        del self.sent[:]
+        r = self.j("post", "/notifications/run?dry_run=0", self.S)
+        self.assertGreaterEqual(r["office_notes"], 2)
+        titles = [n["title"] for n in self.j("get", "/notifications", self.A)["items"]]
+        self.assertIn("Note due today: Pay the rent", titles); self.assertIn("Note overdue: Renew the domain", titles)
+        self.assertNotIn("Note overdue: Quiet", titles); self.assertFalse(any("Later" in x for x in titles))
+        self.assertTrue(any(p["title"] == "Note due today: Pay the rent" for p in self.sent))   # it pops up on the phone too
+        link = [n for n in self.j("get", "/notifications", self.A)["items"] if n["title"] == "Note due today: Pay the rent"][0]["link"]
+        self.assertEqual(link, f"office:n{a}")
+        # the same day again: nothing new; done notes are not reminded
+        before = len(self.j("get", "/notifications", self.A)["items"])
+        self.j("post", "/notifications/run?dry_run=0", self.S)
+        self.assertEqual(len(self.j("get", "/notifications", self.A)["items"]), before)
+        for x in (a, b, c_, q): self.j("patch", f"/office/notes/{x}", self.A, json={"status": "done"})
+        self.assertEqual(self.j("get", "/office/summary", self.A)["notes_due"], 0)
+
+    def test_16_removing_an_admin_keeps_shared_notes_only(self):   # v0.8.76
+        uid = self.c.post("/api/users", json={"email": "gone@v69.test", "password": PW, "full_name": "Gone Admin", "role": "admin", "phone": "7770000"}, headers=self.S).get_json()["id"]
+        con = sqlite3.connect(self.path); con.execute("UPDATE users SET must_change_password=0 WHERE id=?", (uid,)); con.commit(); con.close()
+        G = self.login("gone@v69.test", PW)
+        priv = self.j("post", "/office/notes", G, 201, json={"title": "Gone's private"})["id"]
+        shared = self.j("post", "/office/notes", G, 201, json={"title": "Gone's shared", "shared": True})["id"]
+        import removeperson, dbx
+        con = dbx.connect({"DATABASE_PATH": self.path}, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        sid = self.S_id()
+        self.assertIn("office_notes", [d["table"] for d in removeperson.plan(con, uid)["deleted"]])
+        removeperson.remove(con, uid, sid); con.commit()
+        self.assertIsNone(con.execute("SELECT id FROM office_notes WHERE id=?", (priv,)).fetchone())
+        self.assertEqual(con.execute("SELECT created_by FROM office_notes WHERE id=?", (shared,)).fetchone()[0], sid)
+        con.close()
+
 
 if __name__ == "__main__":
     unittest.main()
