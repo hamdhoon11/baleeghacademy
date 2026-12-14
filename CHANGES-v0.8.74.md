@@ -53,8 +53,10 @@ The chat is shown straight away in the Chat tab, at a fixed height, with its own
 
 ## Read marks
 The Teachers' room has no read receipts, so it shows no ✓✓ ticks. **What each person has read is remembered on their own device.** That
-drives the unread count on the room row and the "Unread messages" line. On a new phone or browser, everything counts as read from the first
-visit.
+drives the unread count on the room row and the "Unread messages" line.
+
+On a new phone or browser, the room row first counts the recent messages as unread, and the first opening shows no unread line. From then
+on it is exact for that device.
 
 ## For the next session
 - **`static/staffroom.js`, the chat section, rewritten:**
