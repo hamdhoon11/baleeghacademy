@@ -38,7 +38,8 @@ A list at the top of Record payment.
 ## Everywhere else in Record payment
 - **After marking paid with no slip:**
   - the message says the payment was recorded without a slip and is listed under "Payments without a slip";
-  - this applies to the Record a payment form, Invoices → Mark paid, and Pay for months.
+  - this applies to the Record a payment form and Invoices → Mark paid. Payments from Pay for months show no message, but they are listed
+    the same way.
 - **Fee status by batch:** a paid month whose payment has no slip shows a small 📎 next to the amount. Its tooltip says "Slip not uploaded",
   and the legend explains the mark.
 - **Recent payments:**
