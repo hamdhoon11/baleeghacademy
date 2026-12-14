@@ -1523,5 +1523,6 @@
   "What did you change? (optional)": "What did you change? (optional)",
   "tp_del_q": "Delete this test paper with every version and comment? This cannot be undone.",
   "Test paper files": "Test paper files",
-  "Test paper comments": "Test paper comments"
+  "Test paper comments": "Test paper comments",
+  "Tap to open": "Tap to open"
 }
