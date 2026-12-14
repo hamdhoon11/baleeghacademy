@@ -7,7 +7,7 @@
    - v0.8.70: pop-up notifications (Web Push, push.py). The words arrive encrypted from the push service; tapping one opens the portal at the
      message or task (or focuses an open portal window and sends it there).
    Change VERSION when this file changes; old saved copies are then deleted. */
-const VERSION = "v0.8.75";
+const VERSION = "v0.8.76";
 const CACHE = "portal-shell-" + VERSION;
 const SHELL = ["/", "/ui.js", "/learning.js", "/fees.js", "/admin.js", "/notify.js", "/staffroom.js", "/posts.js", "/interest.js", "/office.js", "/i18n/en.json",
                "/icons/icon-192.png", "/icons/icon-512.png", "/icons/apple-touch-icon.png"];

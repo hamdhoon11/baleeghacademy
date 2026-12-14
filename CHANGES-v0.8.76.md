@@ -1,8 +1,8 @@
-# v0.8.75: Office → Notes (admins keep notes and keep track of them)
+# v0.8.76: Office → Notes (admins keep notes and keep track of them)
 
 Asked: "Include a notes section in the office where admin can keep notes and keep track of them."
 
-This version builds on v0.8.74.
+This version builds on v0.8.74. It does not depend on the other open pull request, #43 (v0.8.75, registration fee in Record payment); either can be merged first.
 
 **Database change: additive only.** It is made automatically when the new version starts:
 - one new table, `office_notes`;
@@ -73,7 +73,7 @@ A new sub-tab after Tasks. Admins need the Office area, as for the rest of the O
   - `ofNotes`, `ofNoteCard`, `ofNoteBody` (checklists), `DO.ofNote*`.
   - A notification link `office:n<id>` opens Notes and highlights the note.
 - **`removeperson.py`:** private notes are deleted first, then `office_notes.created_by` moves to the remover (OWNER).
-- **`sw.js`:** VERSION v0.8.75.
+- **`sw.js`:** VERSION v0.8.76.
 
 ## Checks run
 - **Unit tests:** whole suite, **655, all pass**. Three new tests in `tests/test_v0870.py`:

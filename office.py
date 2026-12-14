@@ -24,7 +24,7 @@ Urgent alerts (v0.8.70)
   - The superadmin, and the admins and teachers the superadmin allows (users.can_send_urgent, Office -> Urgent alerts), can send a chat message
     or give a task "as an urgent alert". It reaches every member, muted or not, as a bell notification and a pop-up that stays on screen.
     It goes through Do Not Disturb only on phones where the person let the portal through; the Office shows each person how.
-Notes (v0.8.75, admins only)
+Notes (v0.8.76, admins only)
   - A note has a title, text, a colour, a due date and a pin. Lines written "[ ] ..." are a checklist ticked on the card.
   - Private notes are seen by their writer only (the superadmin cannot read them). Shared notes are seen and edited by every admin with the
     Office area; every change to a shared note is in the activity log with who did it. Private notes are kept out of the activity log, which
@@ -228,7 +228,7 @@ def register(app, c):
         waiting = one("SELECT COUNT(*) AS n FROM office_tasks WHERE status='submitted'")["n"] if sup() else 0
         unread = unread_total(uid, admin)
         notes_due = one("SELECT COUNT(*) AS n FROM office_notes WHERE deleted_at IS NULL AND status='open' AND remind=1 AND due_date IS NOT NULL AND due_date<=? "
-                        "AND (shared=1 OR created_by=?)", (today(), uid))["n"] if admin else 0   # v0.8.75
+                        "AND (shared=1 OR created_by=?)", (today(), uid))["n"] if admin else 0   # v0.8.76
         return jsonify(unread_messages=unread, my_open_tasks=open_mine, approvals_waiting=waiting, notes_due=notes_due,
                        badge=unread + open_mine + waiting + notes_due, is_super=sup(),
                        can_urgent=can_urgent())

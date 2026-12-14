@@ -182,7 +182,7 @@ def register(app, c, now):
                                         f"{wa} {'person' if wa == 1 else 'people'} to remind on WhatsApp (Fees, Reminders).", "fees", f"digest-overdue:{t.isoformat()}")
         if slips:
             out["admin_digest"] += push(fee_admins, "admin_slips", "Payment slips waiting", f"{slips} slip{'s are' if slips != 1 else ' is'} waiting to be checked.", "fees", f"digest-slips:{t.isoformat()}")
-        # v0.8.75: reminders other modules add (office.py: notes due today or overdue). Each returns how many it made.
+        # v0.8.76: reminders other modules add (office.py: notes due today or overdue). Each returns how many it made.
         for name, fn in app.extensions.get("daily_reminders", []):
             out[name] = out.get(name, 0) + fn(t, push)
         # 5. housekeeping: read ones after 90 days, everything after 180

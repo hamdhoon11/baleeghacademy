@@ -313,7 +313,7 @@ class V0870(unittest.TestCase):
         row = {t["id"]: t for t in self.j("get", "/office/threads", self.S)["threads"]}[dm]
         self.assertEqual((row["preview"], row["other_role"]), ("salaam", "teacher"))   # a direct chat needs no name before the text
 
-    # ---------------------------------------------------------------- v0.8.75: notes
+    # ---------------------------------------------------------------- v0.8.76: notes
     def test_14_notes_private_and_shared(self):
         self.j("get", "/office/notes", self.T, 403); self.j("get", "/office/notes", self.L, 403)   # teachers and admins without the Office
         self.j("post", "/office/notes", self.A, 400, json={"title": " ", "body": ""})
@@ -379,7 +379,7 @@ class V0870(unittest.TestCase):
         for x in (a, b, c_, q): self.j("patch", f"/office/notes/{x}", self.A, json={"status": "done"})
         self.assertEqual(self.j("get", "/office/summary", self.A)["notes_due"], 0)
 
-    def test_16_removing_an_admin_keeps_shared_notes_only(self):   # v0.8.75
+    def test_16_removing_an_admin_keeps_shared_notes_only(self):   # v0.8.76
         uid = self.c.post("/api/users", json={"email": "gone@v69.test", "password": PW, "full_name": "Gone Admin", "role": "admin", "phone": "7770000"}, headers=self.S).get_json()["id"]
         con = sqlite3.connect(self.path); con.execute("UPDATE users SET must_change_password=0 WHERE id=?", (uid,)); con.commit(); con.close()
         G = self.login("gone@v69.test", PW)

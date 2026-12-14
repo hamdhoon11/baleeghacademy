@@ -119,7 +119,7 @@ dialog.wsheet::backdrop{background:rgba(16,38,43,.45)}
 .wshb:hover,.wshb:focus-visible{background:var(--mist)}.wshb.dg{color:#b3261e}
 .wshb.wcancel{color:var(--ink2);text-align:center;margin-top:.2rem;border-top:1px solid var(--line);border-radius:0 0 10px 10px}
 .winfo{display:flex;gap:.6rem;align-items:center;padding:.35rem 0}
-/* v0.8.75: notes */
+/* v0.8.76: notes */
 .ofnotes{columns:16rem;column-gap:.8rem}
 .ofn{break-inside:avoid;margin:0 0 .8rem;border-radius:12px;border:1px solid var(--line);background:#fff;padding:.7rem .8rem .5rem;position:relative;box-shadow:0 1px 2px rgba(7,59,69,.06)}
 .ofn.c-yellow{background:#fff6c7;border-color:#efe09a}.ofn.c-green{background:#dcf5e5;border-color:#b5e2c6}.ofn.c-blue{background:#dcecfb;border-color:#b5d3ef}
@@ -827,7 +827,7 @@ DO.ofUrgentSet = async d => {
   await api("/office/urgent-senders", "POST", {user_id: +d.id, allowed: d.on === "1"}); flash(t("saved"), true);
 };
 
-/* ---------------- notes (v0.8.75, admins) ----------------
+/* ---------------- notes (v0.8.76, admins) ----------------
    Cards like sticky notes. Private (🔒 only me) or shared with every admin (👥). Lines "[ ] ..." become tick boxes on the card.
    Done / Reopen; pin; colour; due date (reminded on the day by the daily reminder run). OF.nst = open|done|all, OF.nsc = all|mine|shared. */
 const OF_NCOL = [["plain", "White"], ["yellow", "Yellow"], ["green", "Green"], ["blue", "Blue"], ["pink", "Pink"], ["purple", "Purple"]];

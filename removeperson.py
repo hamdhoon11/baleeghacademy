@@ -58,7 +58,7 @@ PLAN = {
     ("office_threads", "created_by"): NULL, ("office_members", "added_by"): NULL, ("office_messages", "user_id"): NULL, ("office_messages", "deleted_by"): NULL,
     ("office_docs", "uploaded_by"): NULL, ("office_docs", "deleted_by"): NULL, ("office_tasks", "assigned_to"): NULL, ("office_tasks", "decided_by"): NULL,
     ("office_task_events", "user_id"): NULL,
-    # v0.8.75 Office notes: their PRIVATE notes are deleted first (remove() below; nobody else may read them); their SHARED notes stay and
+    # v0.8.76 Office notes: their PRIVATE notes are deleted first (remove() below; nobody else may read them); their SHARED notes stay and
     # move to the admin who removes them, so the team keeps them
     ("office_notes", "created_by"): OWNER, ("office_notes", "updated_by"): NULL, ("office_notes", "done_by"): NULL, ("office_notes", "deleted_by"): NULL,
     # v0.8.73 test papers: a removed teacher's papers move to the admin who removes them (the academy keeps its exam papers); the head
@@ -95,7 +95,7 @@ def plan(conn, uid):
         if n: deleted.append({"table": t, "label": LABELS.get(t, t), "rows": n})
     n = _n(conn, "SELECT COUNT(*) FROM discounts WHERE scope='enrollment' AND enrollment_id IN (SELECT id FROM enrollments WHERE student_id=?)", (uid,))
     if n: deleted.append({"table": "discounts", "label": LABELS["discounts"], "rows": n})
-    if _has(conn, "office_notes", "created_by"):   # v0.8.75
+    if _has(conn, "office_notes", "created_by"):   # v0.8.76
         n = _n(conn, "SELECT COUNT(*) FROM office_notes WHERE created_by=? AND shared=0", (uid,))
         if n: deleted.append({"table": "office_notes", "label": LABELS["office_notes"], "rows": n})
     for t, col in EXTRA_DELETE:
@@ -148,7 +148,7 @@ def remove(conn, uid, actor_id):
     run(None, "UPDATE invoices SET enrollment_id=NULL WHERE enrollment_id IN (SELECT id FROM enrollments WHERE student_id=?)", (uid,))
     run("discounts", "DELETE FROM discounts WHERE scope='enrollment' AND enrollment_id IN (SELECT id FROM enrollments WHERE student_id=?)", (uid,))
     run(None, "UPDATE discounts SET enrollment_id=NULL WHERE enrollment_id IN (SELECT id FROM enrollments WHERE student_id=?)", (uid,))
-    if _has(conn, "office_notes", "created_by"):   # v0.8.75: private notes go before the rest move to the remover
+    if _has(conn, "office_notes", "created_by"):   # v0.8.76: private notes go before the rest move to the remover
         run("office_notes", "DELETE FROM office_notes WHERE created_by=? AND shared=0", (uid,))
     for (t, col), act in PLAN.items():
         if not _has(conn, t, col): continue

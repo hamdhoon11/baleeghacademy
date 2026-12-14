@@ -860,7 +860,7 @@ CREATE TABLE IF NOT EXISTS push_subs (
   fails INTEGER NOT NULL DEFAULT 0
 );
 
--- v0.8.75: Office -> Notes (office.py). Admins' notes: private (only the writer) or shared with every admin who has the Office.
+-- v0.8.76: Office -> Notes (office.py). Admins' notes: private (only the writer) or shared with every admin who has the Office.
 CREATE TABLE IF NOT EXISTS office_notes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   title TEXT,
