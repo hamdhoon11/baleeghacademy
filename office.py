@@ -31,6 +31,8 @@ Notes (v0.8.76, admins only)
     other admins can read.
   - Done / Reopen keeps track of what is finished. On the due date (and after it, while still open) the daily reminder run notifies the writer.
   - Deleting keeps the row (deleted_at), so a shared note's history stays.
+Updates (v0.8.78, admins only): portalupdates.py. What changed in each version, read from the CHANGES files; admins are told when a
+  new version goes live, and the versions they have not looked at yet are added to the badge.
 Who
   - Admins need the "office" area. Teachers need no area; they only ever see what they were added to or given.
 """
@@ -52,6 +54,7 @@ def register(app, c):
     db, rows, one, audit, err, auth, store = c.db, c.rows, c.one, c.audit, c.err, c.auth, c.store
     OFF = auth("admin", "teacher", perm={"admin": "office"})
     ADM = auth("admin", perm="office")
+    import portalupdates; portalupdates.register(app, c)   # v0.8.78: Office -> Updates
 
     # ---------------- helpers ----------------
     def me(): return g.user["id"]
@@ -229,8 +232,9 @@ def register(app, c):
         unread = unread_total(uid, admin)
         notes_due = one("SELECT COUNT(*) AS n FROM office_notes WHERE deleted_at IS NULL AND status='open' AND remind=1 AND due_date IS NOT NULL AND due_date<=? "
                         "AND (shared=1 OR created_by=?)", (today(), uid))["n"] if admin else 0   # v0.8.76
-        return jsonify(unread_messages=unread, my_open_tasks=open_mine, approvals_waiting=waiting, notes_due=notes_due,
-                       badge=unread + open_mine + waiting + notes_due, is_super=sup(),
+        updates_new = c.office_updates_summary(uid) if admin and c.has_perm(g.user, "office") else 0   # v0.8.78
+        return jsonify(unread_messages=unread, my_open_tasks=open_mine, approvals_waiting=waiting, notes_due=notes_due, updates_new=updates_new,
+                       badge=unread + open_mine + waiting + notes_due + updates_new, is_super=sup(),
                        can_urgent=can_urgent())
 
     @app.get("/api/office/people")

@@ -904,3 +904,16 @@ CREATE TABLE IF NOT EXISTS removal_requests (
   audit_ids TEXT                       -- the activity-log rows the approved change wrote
 );
 CREATE INDEX IF NOT EXISTS idx_removal_requests_status ON removal_requests(status);
+-- v0.8.78: Office -> Updates (portalupdates.py). The list of changes itself is read from the CHANGES-v*.md files shipped with the portal.
+-- office_updates: one row per version this portal has run. first_seen_at = when it first went live here; notified_at = when the admins were told.
+CREATE TABLE IF NOT EXISTS office_updates (
+  version TEXT PRIMARY KEY,               -- "0.8.78"
+  first_seen_at TEXT NOT NULL,
+  notified_at TEXT
+);
+-- office_update_reads: the newest version each admin has looked at in Office -> Updates (drives the "New" marks and the badge).
+CREATE TABLE IF NOT EXISTS office_update_reads (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id),
+  seen_version TEXT NOT NULL,
+  seen_at TEXT NOT NULL
+);

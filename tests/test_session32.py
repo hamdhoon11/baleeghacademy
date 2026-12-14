@@ -153,7 +153,8 @@ class S32(unittest.TestCase):
         assert W["J"]("patch", f"/api/enrollments/{cls.ids['wd_enrollment']}", json={"status": "dropped"}).status_code == 200
         i = cls.ids
         W["c"].post("/api/auth/forgot", json={"login": "nobody-in-particular"})   # v0.8.35: a password help request, so its routes have an id to try
-        PARAM.update({"password-help": 1, "applications": i["application"], "assignments": i["assignment"], "batches": W["b1"], "courses": W["course"], "discounts": i["discount"], "enrollments": i["enrollment"],
+        # v0.8.78: Office -> Updates is opened by version number (any version shipped with the portal)
+        PARAM.update({"password-help": 1, "updates": "0.8.33", "applications": i["application"], "assignments": i["assignment"], "batches": W["b1"], "courses": W["course"], "discounts": i["discount"], "enrollments": i["enrollment"],
             "expense-categories": i["exp_cat"], "expenses": i["expense"], "families": i["family"], "invoices": i["invoice"], "materials": i["material"], "notifications": 1, "payments": i["payment"],
             "recordings": i["recording"], "slips": i["slip"], "student-information": W["s1"][0], "submissions": i["submission"], "substitutions": 1, "teacher-information": W["t1"][0],
             "tutorial-submissions": i["tut_sub"], "tutorials": i["tutorial"], "users": W["s1"][0], "student-history": W["s1"][0], "members": W["s1"][0], "students": W["s1"][0], "recurring-expenses": 1, "revenue-types": 1, "accounts": W["s1"][0],

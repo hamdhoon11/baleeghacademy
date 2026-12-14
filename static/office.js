@@ -1,6 +1,6 @@
 /* v0.8.70: Office. Admin chats (teachers can be added), tasks with superadmin approval, the office documents library, the activity record,
    and the switch for pop-up notifications on this phone or computer (PUSH, also shown in the bell for everyone).
-   Parts (sub-tabs): Chats · Tasks · Approvals (superadmin) · Files · Activity (admins).
+   Parts (sub-tabs): Chats · Tasks · Notes (admins) · Approvals (superadmin) · Files · Activity (admins) · Updates (admins, v0.8.78).
    Every file sent in a chat or on a task must be given a name; the server files it in Office -> Files with a number (DOC-2026-0001).
    An open chat checks for new messages every 5 seconds while it is on screen and redraws only the message list.
    Loaded after learning.js (tag, viewFile, download, apiForm, DO) and index.html (api, t, esc, $, render, tabs, flash, ui, fmtTime, mvToday). */
@@ -927,20 +927,74 @@ async function ofActivity() {
     <tbody>${rows || `<tr><td colspan="4">${esc(t("Nothing yet."))}</td></tr>`}</tbody></table></div></div>`;
 }
 
+/* ---------------- v0.8.78: updates (admins) ----------------
+   What changed in each version of the portal, newest first, read by the server from the CHANGES files. The server marks every version as
+   seen when this list loads; OF.upNew keeps the "New" marks on screen until the admin leaves the tab. */
+const upCss = document.createElement("style");
+upCss.textContent = `.upc{background:#fff;border:1px solid var(--line);border-radius:12px;margin:.5rem 0;overflow:hidden}
+.upc.new{border-inline-start:4px solid #138a43}.upc>summary{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;padding:.75rem .9rem;cursor:pointer;list-style:none}
+.upc>summary::-webkit-details-marker{display:none}.upc>summary::after{content:"▾";margin-inline-start:auto;color:var(--ink2);transition:transform .15s}
+.upc[open]>summary::after{transform:rotate(180deg)}.upc[open]>summary{border-bottom:1px solid var(--line)}
+.upv{font-weight:700;color:var(--lagoon);white-space:nowrap}.upt{flex:1 1 14rem;min-width:0;font-weight:600}.upd{font-size:.8rem;color:var(--ink2);white-space:nowrap}
+.upb{padding:.3rem 1rem 1rem;line-height:1.5;overflow-wrap:anywhere}.upb h3{font-size:1rem;margin:1rem 0 .3rem;color:var(--lagoon)}.upb h4,.upb h5{font-size:.95rem;margin:.8rem 0 .2rem}
+.upb ul,.upb ol{padding-inline-start:1.3rem;margin:.3rem 0}.upb li{margin:.15rem 0}.upb li>p{margin:.3rem 0}.upb p{margin:.4rem 0}
+.upb code{background:var(--mist);border-radius:4px;padding:0 .25rem;font-size:.85em}.upb pre{background:var(--mist);padding:.6rem;border-radius:8px;overflow-x:auto}
+.uptech{margin-top:1rem;border-top:1px dashed var(--line);padding-top:.5rem}.uptech>summary{cursor:pointer;color:var(--ink2);font-size:.88rem}
+.upnone{display:none}`;
+document.head.appendChild(upCss);
+async function ofUpBody(det) {
+  const box = det.querySelector(".upb"); if (!box || box.dataset.ok) return;
+  box.dataset.ok = "1";
+  try {
+    const j = await api(`/office/updates/${encodeURIComponent(det.dataset.ver)}`);
+    const main = j.sections.filter(x => !x.technical), tech = j.sections.filter(x => x.technical);
+    const sec = x => `<h3>${x.heading_html}</h3>${x.html}`;   // HTML made safe by the server (portalupdates.md_html)
+    box.innerHTML = j.intro + main.map(sec).join("")
+      + (tech.length ? `<details class="uptech"><summary>${esc(t("Technical details (for the developer)"))}</summary>${tech.map(sec).join("")}</details>` : "")
+      || `<p class="hint">${esc(t("Nothing more was written about this version."))}</p>`;
+  } catch (x) { box.dataset.ok = ""; box.innerHTML = `<p class="msg err">${esc(x.message)}</p>`; }
+}
+async function ofUpdates() {
+  const j = await api("/office/updates");
+  if (!OF.upNew) OF.upNew = new Set(j.items.filter(x => x.new).map(x => x.version));
+  const open = OF.upHL || j.current; OF.upHL = null;
+  mount(() => {
+    document.querySelectorAll("details.upc").forEach(d => { d.addEventListener("toggle", () => d.open && ofUpBody(d)); if (d.open) ofUpBody(d); });
+    const q = $("#up_q"); if (q) q.oninput = () => {
+      const w = q.value.trim().toLowerCase(); let n = 0;
+      document.querySelectorAll("details.upc").forEach(d => { const hit = !w || d.dataset.find.includes(w); d.classList.toggle("upnone", !hit); n += hit; });
+      $("#up_none").classList.toggle("upnone", n > 0);
+    };
+    const hl = document.querySelector(`details.upc[data-ver="${CSS.escape(open || "")}"]`); if (hl && open !== j.current) hl.scrollIntoView({block: "start"});
+  });
+  const card = x => {
+    const isNew = OF.upNew.has(x.version);
+    return `<details class="upc${isNew ? " new" : ""}" data-ver="${esc(x.version)}" data-find="${esc(("v" + x.version + " " + x.title).toLowerCase())}"${x.version === open ? " open" : ""}>
+      <summary><span class="upv">v${esc(x.version)}</span><span class="upt">${esc(x.title)}</span>${isNew ? tag(t("New"), "ok") : ""}${x.version === j.current ? tag(t("Running now")) : ""}
+      ${x.date ? `<span class="upd"><bdi dir="ltr">${esc(fmtDate(x.date))}</bdi></span>` : ""}</summary><div class="upb"><p class="hint">${esc(t("Loading…"))}</p></div></details>`;
+  };
+  const nNew = OF.upNew.size;
+  return `<div class="panel"><p class="hint m0">${esc(t("Every change made to the portal, newest first. When a new version goes live, every admin gets a notification and it is marked New here."))}</p>
+      ${nNew ? `<p class="msg ok m0">🆕 ${esc(t(nNew === 1 ? "1 new update since you last looked" : "{n} new updates since you last looked").replace("{n}", nNew))}</p>` : ""}
+      <label>${esc(t("search"))}<input id="up_q" type="search" placeholder="${esc(t("Search updates, for example: chat"))}"></label></div>
+    <div id="up_list">${j.items.map(card).join("")}<p id="up_none" class="hint upnone">${esc(t("No update matches."))}</p></div>
+    ${j.items.length ? "" : `<p class="hint">${esc(t("No updates yet."))}</p>`}`;
+}
+
 /* ---------------- the screen ---------------- */
 views.office = async () => {
   const link = S.ofl || window.__pendingLink && String(window.__pendingLink).replace(/^office:/, "");
   if (window.__pendingLink && /^office:/.test(window.__pendingLink)) window.__pendingLink = null;
-  if (link) { S.ofl = null; if (link[0] === "n") { OF.tab = "notes"; OF.nst = "open"; OF.noteHL = +link.slice(1); } else if (link[0] === "c") { OF.tab = "chats"; S.ofc = +link.slice(1); } else if (link[0] === "t") { OF.tab = "tasks"; OF.task = +link.slice(1); } }
+  if (link) { S.ofl = null; if (link[0] === "n") { OF.tab = "notes"; OF.nst = "open"; OF.noteHL = +link.slice(1); } else if (link[0] === "c") { OF.tab = "chats"; S.ofc = +link.slice(1); } else if (link[0] === "t") { OF.tab = "tasks"; OF.task = +link.slice(1); } else if (link[0] === "u") { OF.tab = "updates"; OF.upHL = link.slice(1); } }
   const sm = await api("/office/summary"), admin = S.user.role === "admin";
   OF.canUrgent = !!sm.can_urgent;
   const items = [["chats", t("Chats") + (sm.unread_messages ? ` (${sm.unread_messages})` : "")], ["tasks", t("Tasks") + (sm.my_open_tasks ? ` (${sm.my_open_tasks})` : "")],
     ...(admin ? [["notes", t("Notes") + (sm.notes_due ? ` (${sm.notes_due})` : "")]] : []),
-    ...(sm.is_super ? [["approvals", t("Approvals") + (sm.approvals_waiting ? ` (${sm.approvals_waiting})` : "")]] : []), ["files", t("Files")], ...(admin ? [["activity", t("Activity")]] : []), ...(sm.is_super ? [["urgent", t("Urgent alerts")]] : [])];
+    ...(sm.is_super ? [["approvals", t("Approvals") + (sm.approvals_waiting ? ` (${sm.approvals_waiting})` : "")]] : []), ["files", t("Files")], ...(admin ? [["activity", t("Activity")], ["updates", t("Updates") + (sm.updates_new ? ` (${sm.updates_new})` : "")]] : []), ...(sm.is_super ? [["urgent", t("Urgent alerts")]] : [])];
   if (!items.some(i => i[0] === OF.tab)) OF.tab = "chats";
   const top = `<h1>${esc(t("office"))}</h1><p class="hint ofintro">${esc(t(admin ? "Talk with the admins and teachers, give tasks, get them approved, and keep every document in one place." : "Messages from the office, tasks given to you, and their documents."))}</p>`
     + await PUSH.strip()
-    + tabs({id: "of", items, current: OF.tab, label: t("office"), onSelect: k => { OF.tab = k; OF.task = null; OF.older = null; if (k !== "files") OF.fthread = null; }});
-  const body = OF.tab === "tasks" ? await ofTasks(false) : OF.tab === "notes" ? await ofNotes() : OF.tab === "approvals" ? await ofTasks(true) : OF.tab === "files" ? await ofFiles() : OF.tab === "activity" ? await ofActivity() : OF.tab === "urgent" ? await ofUrgent() : await ofChats();
+    + tabs({id: "of", items, current: OF.tab, label: t("office"), onSelect: k => { OF.tab = k; OF.task = null; OF.older = null; OF.upNew = null; if (k !== "files") OF.fthread = null; }});
+  const body = OF.tab === "tasks" ? await ofTasks(false) : OF.tab === "notes" ? await ofNotes() : OF.tab === "approvals" ? await ofTasks(true) : OF.tab === "files" ? await ofFiles() : OF.tab === "activity" ? await ofActivity() : OF.tab === "urgent" ? await ofUrgent() : OF.tab === "updates" ? await ofUpdates() : await ofChats();
   return top + body;
 };
