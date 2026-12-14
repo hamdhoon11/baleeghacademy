@@ -881,3 +881,26 @@ CREATE TABLE IF NOT EXISTS office_notes (
   deleted_by INTEGER REFERENCES users(id)
 );
 CREATE INDEX IF NOT EXISTS idx_office_notes_owner ON office_notes(created_by, deleted_at);
+
+-- v0.8.77: money removals asked for by an admin limited to certain areas wait here for a full admin (removals.py)
+CREATE TABLE IF NOT EXISTS removal_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  action TEXT NOT NULL,                -- invoice_void, invoice_waive, invoices_void_open, payment_reverse, expense_delete, teacher_payment_void
+  entity TEXT NOT NULL,
+  entity_id INTEGER NOT NULL,
+  summary TEXT,
+  amount_mvr INTEGER,
+  reason TEXT,
+  method TEXT NOT NULL,                -- the original request, run again when a full admin approves
+  path TEXT NOT NULL,
+  payload TEXT,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected','cancelled','failed')),
+  requested_by INTEGER REFERENCES users(id),
+  requested_at TEXT NOT NULL,
+  decided_by INTEGER REFERENCES users(id),
+  decided_at TEXT,
+  decision_note TEXT,
+  result TEXT,
+  audit_ids TEXT                       -- the activity-log rows the approved change wrote
+);
+CREATE INDEX IF NOT EXISTS idx_removal_requests_status ON removal_requests(status);

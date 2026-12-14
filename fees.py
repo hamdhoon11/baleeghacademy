@@ -632,6 +632,8 @@ def register(app, c):
         if inv["status"] == "void": return err("Already void", 409)
         if inv["paid_mvr"] > 0: return err("This invoice has payments. Reverse them first, or waive the balance instead.", 409)
         if one("SELECT 1 x FROM payment_slips WHERE invoice_id=? AND status='pending'", (iid,)): return err("A slip is waiting for review. Verify or reject it first.", 409)
+        held = c.removal_gate("invoice_void", "invoice", iid, f"{inv['number']} · {inv.get('student_name') or ''} · MVR {inv['amount_due_mvr']}", inv["amount_due_mvr"])   # v0.8.77
+        if held: return held
         db().execute("UPDATE invoices SET status='void', status_reason=? WHERE id=?", (reason, iid))
         audit_c("invoice_void", "invoice", iid, reason); db().commit()
         return jsonify(invoice=get_invoice(iid))
@@ -643,6 +645,8 @@ def register(app, c):
         if e: return e
         if inv["status"] not in OPEN or inv["balance"] <= 0: return err("Only an invoice with a balance can be waived", 409)
         if one("SELECT 1 x FROM payment_slips WHERE invoice_id=? AND status='pending'", (iid,)): return err("A slip is waiting for review. Verify or reject it first.", 409)
+        held = c.removal_gate("invoice_waive", "invoice", iid, f"{inv['number']} · {inv.get('student_name') or ''} · MVR {inv['balance']} waived", inv["balance"])   # v0.8.77
+        if held: return held
         db().execute("UPDATE invoices SET status='waived', waived_mvr=?, status_reason=? WHERE id=?", (inv["balance"], reason, iid))
         audit_c("invoice_waive", "invoice", iid, f"{inv['balance']} MVR: {reason}"); db().commit()
         return jsonify(invoice=get_invoice(iid))
@@ -671,7 +675,13 @@ def register(app, c):
         start = d.get("from_month") or month_of(today())
         if not PERIOD.match(str(start)): return err("From month must look like 2026-03")
         n = 0
-        for i in rows("SELECT id FROM invoices WHERE enrollment_id=? AND kind='monthly' AND period>=? AND status='unpaid' AND paid_mvr=0", (eid, start)):
+        todo = rows("SELECT id, amount_due_mvr FROM invoices WHERE enrollment_id=? AND kind='monthly' AND period>=? AND status='unpaid' AND paid_mvr=0", (eid, start))
+        if todo:   # v0.8.77
+            who = one("SELECT u.full_name FROM enrollments e JOIN users u ON u.id=e.student_id WHERE e.id=?", (eid,))
+            held = c.removal_gate("invoices_void_open", "enrollment", eid, f"{who['full_name'] if who else ''} · {len(todo)} open invoice(s) from {start} · MVR {sum(i['amount_due_mvr'] for i in todo)}",
+                                  sum(i["amount_due_mvr"] for i in todo))
+            if held: return held
+        for i in todo:
             db().execute("UPDATE invoices SET status='void', status_reason=? WHERE id=?", (reason, i["id"]))
             audit_c("invoice_void", "invoice", i["id"], "enrollment dropped: " + reason); n += 1
         db().commit()
@@ -1394,6 +1404,13 @@ def register(app, c):
     @app.post("/api/payments/<int:pid>/reverse")
     @auth("admin", perm="fees")
     def pay_reverse(pid):
+        pp = one("SELECT p.amount_mvr, p.receipt_no, p.reversed_at, COALESCE(u.full_name, i.customer_name) AS who FROM payments p JOIN invoices i ON i.id=p.invoice_id "
+                 "LEFT JOIN users u ON u.id=p.student_id WHERE p.id=?", (pid,))   # v0.8.77: checked first, so a request is only made for a real payment
+        if not pp: return err("Payment not found", 404)
+        if pp["reversed_at"]: return err("This payment is already reversed", 409)
+        if not str(body().get("reason") or "").strip(): return err("Give a reason")
+        held = c.removal_gate("payment_reverse", "payment", pid, f"{pp['receipt_no'] or ''} · {pp['who'] or ''} · MVR {pp['amount_mvr']}", pp["amount_mvr"])
+        if held: return held
         try: p = P.reverse(pid, body().get("reason"), g.user["id"])
         except pay.PayError as x:
             db().rollback()

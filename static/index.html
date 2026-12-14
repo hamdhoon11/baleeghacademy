@@ -396,8 +396,14 @@ async function api(path, method = "GET", body) {
   if (r.status === 401 && S.token) { signout(); throw new Error(j.error || t("signed_out")); }
   if (r.status === 403 && /permission/i.test(j.error || "") && S.user) S.user = null;   // permissions changed: fetch the tab list again on the next draw
   if (!r.ok) throw new Error(j.error || t("Something went wrong"));
+  if (r.status === 202 && j.pending) {   // v0.8.77: a money removal by a limited admin waits for a full admin; nothing changed yet
+    S.rmPend = null; const e = new Error(t("rm_sent")); e.pending = true; throw e;
+  }
   return j;
 }
+// v0.8.77: which items wait for a full admin's approval to be voided, waived, reversed or deleted (loaded by the Fees and Finance screens)
+async function rmLoad() { if (S.user && S.user.role === "admin") S.rmPend = await api("/removals/pending-ids").catch(() => ({})); }
+const rmTag = (e, id) => S.rmPend && (S.rmPend[e] || []).includes(+id) ? " " + tag(t("Waiting for approval"), "warn") : "";
 // ---- files: one helper for every document the portal serves (ID copies, slips, submissions, materials, tutorials, receipts, CSV) ----
 // Never assume an error body is JSON: a proxy, Vercel or Flask can answer with HTML or plain text.
 async function readError(r) {
@@ -490,7 +496,7 @@ function onSubmit(id, fn) {
     const b = e.submitter || f.querySelector("button:not([type=button])");
     busy(b, true); f.setAttribute("aria-busy", "true");
     let r; try { r = await fn(); }
-    catch (x) { busy(b, false); f.removeAttribute("aria-busy"); showErr(f, x.message); return; }
+    catch (x) { busy(b, false); f.removeAttribute("aria-busy"); if (x.pending) { flash(x.message, true); render(); return; } showErr(f, x.message); return; }
     flash(typeof r === "string" ? r : t("saved"), true); staleBadges(); render();   // fn may return its own success message
   };
 }

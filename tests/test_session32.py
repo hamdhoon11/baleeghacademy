@@ -62,6 +62,9 @@ NO_AREA = {("GET", "/api/admin/dashboard"), ("GET", "/api/dashboard"), ("GET", "
            # v0.8.47: full admins only, checked inside presence.py (there is no area a limited admin could be given)
            ("GET", "/api/admin/presence"), ("GET", "/api/admin/server-errors"), ("GET", "/api/batch-members"), ("GET", "/api/admin/batch-overview"), ("POST", "/api/admin/accounts/<int:uid>/signout"), ("POST", "/api/admin/accounts/<int:uid>/pause"),
            ("POST", "/api/admin/accounts/<int:uid>/suspend"), ("POST", "/api/admin/accounts/<int:uid>/restore"),
+           # v0.8.77: any admin can see their own requests and the waiting tags; approving, rejecting and the trail are checked inside removals.py (full admins)
+           ("GET", "/api/removals"), ("GET", "/api/removals/pending-ids"), ("POST", "/api/removals/<int:rid>/approve"), ("POST", "/api/removals/<int:rid>/reject"),
+           ("POST", "/api/removals/<int:rid>/cancel"), ("GET", "/api/removals/trail"), ("GET", "/api/removals/trail.pdf"),
            ("GET", "/api/admin/presence/summary"), ("GET", "/api/admin/accounts/<int:uid>/history"), ("POST", "/api/admin/accounts/bulk"),
            ("POST", "/api/admin/accounts/signout-all")}
 AREA = [("/api/applications", "admissions"), ("/api/announcements", "classroom"), ("/api/audit", "audit"), ("/api/discounts", "fees"), ("/api/families", "fees"), ("/api/fees", "fees"),
@@ -154,7 +157,7 @@ class S32(unittest.TestCase):
             "expense-categories": i["exp_cat"], "expenses": i["expense"], "families": i["family"], "invoices": i["invoice"], "materials": i["material"], "notifications": 1, "payments": i["payment"],
             "recordings": i["recording"], "slips": i["slip"], "student-information": W["s1"][0], "submissions": i["submission"], "substitutions": 1, "teacher-information": W["t1"][0],
             "tutorial-submissions": i["tut_sub"], "tutorials": i["tutorial"], "users": W["s1"][0], "student-history": W["s1"][0], "members": W["s1"][0], "students": W["s1"][0], "recurring-expenses": 1, "revenue-types": 1, "accounts": W["s1"][0],
-            "messages": 1, "folders": 1, "files": 1, "interest": 1, "posts": 1, "comments": 1, "docs": 1, "threads": 1, "tasks": 1, "papers": 1, "notes": 1})   # v0.8.70: Office   # v0.8.58: Teachers' room (an id that does not exist: refusals come first, allowed calls 404)
+            "messages": 1, "folders": 1, "files": 1, "interest": 1, "posts": 1, "comments": 1, "docs": 1, "threads": 1, "tasks": 1, "papers": 1, "notes": 1, "removals": 1})   # v0.8.70: Office   # v0.8.58: Teachers' room (an id that does not exist: refusals come first, allowed calls 404)
         cls.P = {"none": {}, "admin": W["A"], "lim": W["H_lim"], "t1": W["H_t1"], "t2": W["H_t2"], "t3": W["H_t3"], "s1": W["H_s1"], "s2": W["H_s2"], "sw": W["H_sw"]}
         cls.ROLE = {"admin": "admin", "lim": "admin", "t1": "teacher", "t2": "teacher", "t3": "teacher", "s1": "student", "s2": "student", "sw": "student"}
 
