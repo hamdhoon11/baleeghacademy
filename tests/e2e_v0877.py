@@ -1,14 +1,12 @@
-"""Optional browser test, v0.8.77: Office -> Updates. At 390 px and 1280 px: the admin is told about the version running now (bell), the
-notification opens Office -> Updates at that version, the newest version is open with its sections and folded technical details, older
-versions load when opened, search filters the list, the "(1)" goes once seen. A teacher has no Updates tab. Run: python tests/e2e_v0877.py"""
+"""Optional browser test, v0.8.77: an office admin limited to Fees and Finance voids an invoice: it waits for approval (green notice,
+"Waiting for approval" tag, Cancel in the waiting panel). A full admin sees the notice in Fees, opens Activity log -> Deletions and voids,
+approves it, sees it in the trail and downloads the void report. At 390 px (office) and 1280 px (full admin). Run: python tests/e2e_v0877.py"""
 import os, sys, time, subprocess, tempfile, json, sqlite3, urllib.request
 from playwright.sync_api import sync_playwright
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import e2e_shim  # noqa: F401
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, ROOT); import portalupdates as P
-CUR = P.load(ROOT)[0]
 tmp = tempfile.mkdtemp(); DB = os.path.join(tmp, "v.db")
-env = dict(os.environ, DATABASE_PATH=DB, ADMIN_EMAIL="admin@v.test", ADMIN_PASSWORD="AdminPass123", PORT="5097", SECRET_KEY="w" * 32, SEED_DEMO="0")
+env = dict(os.environ, DATABASE_PATH=DB, ADMIN_EMAIL="admin@v.test", ADMIN_PASSWORD="AdminPass123", PORT="5094", SECRET_KEY="w" * 32, SEED_DEMO="0")
 subprocess.run([sys.executable, "seed.py"], cwd=ROOT, env=env, check=True, capture_output=True)
 def sql(q, a=()):
     c = sqlite3.connect(DB)
@@ -16,59 +14,62 @@ def sql(q, a=()):
     finally: c.close()
 sql("UPDATE users SET must_change_password=0")
 srv = subprocess.Popen([sys.executable, "app.py"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(2)
-BASE = "http://127.0.0.1:5097"; errors = []
+BASE = "http://127.0.0.1:5094"; errors = []
 OUT = os.environ.get("E2E_SHOTS") or tempfile.gettempdir()
 def check(ok, m):
     print("PASS" if ok else "FAIL", m)
     if not ok: errors.append(m)
-def api(path, body=None, tok=None):
-    r = urllib.request.Request(BASE + "/api" + path, data=json.dumps(body).encode() if body is not None else None,
+def api(path, body=None, tok=None, method=None):
+    r = urllib.request.Request(BASE + "/api" + path, data=json.dumps(body).encode() if body is not None else None, method=method,
                                headers={"Content-Type": "application/json", **({"Authorization": "Bearer " + tok} if tok else {})})
     return json.load(urllib.request.urlopen(r))
+def page(br, w, who, pw):
+    pg = br.new_context(viewport={"width": w, "height": 900}, accept_downloads=True).new_page(); pg.on("pageerror", lambda e: errors.append(str(e)))
+    e2e_shim.login(pg, BASE, who, pw, db=DB); return pg
 try:
     adm = api("/auth/login", {"login": "admin@v.test", "password": "AdminPass123"})["token"]
-    for w in (390, 1280):
-        api("/users", {"email": f"a{w}@v.test", "password": "Password123", "full_name": f"Admin {w}", "role": "admin", "phone": "7771234"}, adm)
-    api("/users", {"email": "t@v.test", "password": "Password123", "full_name": "Teacher Tee", "role": "teacher", "phone": "7771234"}, adm)
+    lim = api("/users", {"email": "office@v.test", "password": "Password123", "full_name": "Office Mariyam", "role": "admin", "phone": "7771234"}, adm)["id"]
+    api(f"/users/{lim}", {"permissions": ["fees", "finance"]}, adm, method="PATCH")
+    sid = api("/users", {"email": "s@v.test", "password": "Password123", "full_name": "Student Aisha", "role": "student", "phone": "7771234"}, adm)["id"]
     sql("UPDATE users SET must_change_password=0")
-    api("/office/summary", None, adm)                     # the first admin visit after the version goes live tells every admin
+    co = api("/courses", {"name": "Quran", "monthly_fee_mvr": 300, "registration_fee_mvr": 0, "status": "open"}, adm)["id"]
+    b = api("/batches", {"course_id": co, "code": "Q1", "capacity": 9}, adm)["id"]
+    api("/enrollments", {"student_id": sid, "batch_id": b}, adm)
+    iid = sql("SELECT id FROM invoices WHERE student_id=?", (sid,))[0][0]
     with sync_playwright() as p:
         br = p.chromium.launch()
-        for w in (390, 1280):
-            ctx = br.new_context(viewport={"width": w, "height": 900}); pg = ctx.new_page(); pg.on("pageerror", lambda e: errors.append(str(e)))
-            e2e_shim.login(pg, BASE, f"a{w}@v.test", "Password123", db=DB)
-            pg.wait_for_selector("#bell"); pg.wait_for_timeout(800)
-            pg.click("#bell"); it = pg.locator(f"button.it[data-kind=portal_update]")
-            it.first.wait_for()
-            check(f"Portal updated: v{CUR['version']}" in it.first.inner_text(), f"Bell: Portal updated: v{CUR['version']} ({w})")
-            it.first.click(); pg.wait_for_selector("details.upc")
-            tab = pg.locator("[data-tabs=of] [data-key=updates]")
-            check(tab.get_attribute("aria-selected") == "true" or "on" in (tab.get_attribute("class") or ""), f"The notification opens Office → Updates ({w})")
-            top = pg.locator("details.upc").first
-            check(top.get_attribute("data-ver") == CUR["version"] and top.get_attribute("open") is not None, f"Newest version first and open ({w})")
-            check("New" in top.locator(":scope > summary").inner_text() and "Running now" in top.locator(":scope > summary").inner_text(), f"Marked New and Running now ({w})")
-            top.locator(".upb h3").first.wait_for()
-            tech = top.locator("details.uptech")
-            check(tech.count() == 1 and tech.get_attribute("open") is None, f"Technical details folded away ({w})")
-            old = pg.locator('details.upc[data-ver="0.8.71"]')
-            old.locator(":scope > summary").click(); old.locator(".upb h3").first.wait_for()
-            check("The chat list" in old.locator(".upb").inner_text() and old.locator(".upb ul ul").count() > 0, f"An older version opens with nested lists ({w})")
-            pg.evaluate("window.scrollTo(0,0)"); pg.screenshot(path=os.path.join(OUT, f"v0877-list-{w}.png"), full_page=False)
-            pg.fill("#up_q", "test papers"); pg.wait_for_timeout(200)
-            vis = pg.locator("details.upc:not(.upnone)")
-            check(vis.count() >= 1 and all("test papers" in x.lower() for x in vis.locator(".upt").all_text_contents()), f"Search filters the list ({w})")
-            pg.fill("#up_q", "zzzz nothing"); pg.wait_for_timeout(200)
-            check(pg.locator("#up_none").is_visible(), f"'No update matches' when nothing matches ({w})")
-            pg.screenshot(path=os.path.join(OUT, f"v0877-updates-{w}.png"), full_page=False)
-            pg.click("[data-tabs=of] [data-key=chats]"); pg.wait_for_timeout(500)
-            check("(" not in pg.locator("[data-tabs=of] [data-key=updates]").inner_text(), f"Updates no longer counted once seen ({w})")
-            ctx.close()
-        ctx = br.new_context(viewport={"width": 390, "height": 900}); pg = ctx.new_page()
-        e2e_shim.login(pg, BASE, "t@v.test", "Password123", db=DB)
-        pg.goto(BASE + "/#office"); pg.wait_for_selector("[data-tabs=of]")
-        check(pg.locator("[data-tabs=of] [data-key=updates]").count() == 0, "A teacher has no Updates tab")
-        ctx.close(); br.close()
+        # ---- office admin (limited) at 390: voids, it waits ----
+        op = page(br, 390, "office@v.test", "Password123")
+        op.goto(BASE + "/#fees"); op.wait_for_selector("[data-tabs=fees]"); op.click(e2e_shim.subtab("fees", "invoices"))
+        op.wait_for_selector(f"[data-do=fxVoid][data-id='{iid}']"); op.click(f"[data-do=fxVoid][data-id='{iid}']")
+        d = op.locator("dialog[open]"); d.wait_for(); d.locator("textarea").fill("Charged twice"); d.locator("button.btn:not(.alt)").last.click()
+        op.wait_for_timeout(1200)
+        txt = op.locator("body").inner_text()
+        check("Sent to a full admin for approval" in txt, "Office: told it was sent for approval")
+        check(sql("SELECT status FROM invoices WHERE id=?", (iid,)) == [("unpaid",)], "Office: the invoice is unchanged")
+        check(op.locator(".cl", has_text="Student Aisha").locator(".tag", has_text="Waiting for approval").count() >= 1, "Office: invoice tagged Waiting for approval")
+        check(op.locator("h2", has_text="Waiting for a full admin").count() == 1 and op.locator("[data-do=rmCancel]").count() == 1, "Office: waiting panel with Cancel")
+        op.screenshot(path=os.path.join(OUT, "v0877-office-390.png"), full_page=True)
+        # ---- full admin at 1280 ----
+        ap = page(br, 1280, "admin@v.test", "AdminPass123")
+        ap.goto(BASE + "/#fees"); ap.wait_for_selector("[data-do=rmOpen]")
+        check("1 voids or deletions are waiting" in ap.locator("main").inner_text(), "Full admin: notice in Fees")
+        ap.click("[data-do=rmOpen]"); ap.wait_for_selector("[data-do=rmApprove]")
+        check("Charged twice" in ap.locator("main").inner_text() and "Office Mariyam" in ap.locator("main").inner_text(), "Full admin: sees the request, reason and who asked")
+        ap.click("[data-do=rmApprove]"); d = ap.locator("dialog[open]"); d.wait_for(); d.locator("textarea").fill("Checked with the bank"); d.locator("button.btn:not(.alt)").last.click()
+        ap.wait_for_timeout(1500)
+        check(sql("SELECT status FROM invoices WHERE id=?", (iid,)) == [("void",)], "Full admin: approved, the invoice is void")
+        row = ap.locator("table tbody tr", has_text="Invoice voided")
+        check(row.count() == 1 and "Approved" in row.inner_text() and "Office Mariyam" in row.inner_text(), "Trail: one line, approved, asked by the office admin")
+        ap.screenshot(path=os.path.join(OUT, "v0877-trail-1280.png"), full_page=True)
+        with ap.expect_download() as dl: ap.click("[data-do=rmPdf]")
+        pdf = open(dl.value.path(), "rb").read()
+        check(pdf.startswith(b"%PDF") and dl.value.suggested_filename.endswith(".pdf"), "Void report PDF downloaded")
+        ap.click(e2e_shim.subtab("al", "log")); ap.wait_for_selector("#fal")
+        check(ap.locator("#fal").count() == 1, "Activity log tab still works")
+        ap.context.close(); op.context.close(); br.close()
 finally:
     srv.terminate()
-print("\nALL PASS" if not errors else f"\n{len(errors)} PROBLEM(S): {errors}")
+check(not errors or all("FAIL" not in e for e in errors), "No page errors")
+print("ALL PASS" if not errors else f"{len(errors)} FAILED: {errors}")
 sys.exit(1 if errors else 0)

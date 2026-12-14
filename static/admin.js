@@ -510,7 +510,56 @@ views.teacher_information = async () => S.ti ? tiDetail(S.ti).catch(x => { S.ti 
 // Session 13: one row more than a page is asked for, so "Next" is only enabled when a next page really exists; 5 columns, the rest under "More".
 const AL_PER = 50, AL_KEYS = ["user_id", "login_id", "role", "action", "batch_id", "date_from", "date_to", "q"];
 const alQuery = (extra = {}) => { const f = {...(S.al ? S.al.f : {}), ...extra}; return Object.keys(f).filter(k => f[k] !== "" && f[k] != null).map(k => encodeURIComponent(k) + "=" + encodeURIComponent(f[k])).join("&"); };
+// v0.8.77: full admins get two tabs here: the Activity log, and Deletions and voids (the trail, approvals and the void report)
+const isFull = () => S.user && S.user.role === "admin" && S.user.permissions == null;
 views.audit = async () => {
+  if (!isFull()) return alView();
+  const bar = tabs({id: "al", items: [["log", t("audit")], ["removals", t("Deletions and voids")]], current: S.alTab || "log", label: t("audit"), onSelect: k => { S.alTab = k; }});
+  if ((S.alTab || "log") === "removals") return `<h1>${t("audit")}</h1>${bar}${await rmView()}`;
+  return (await alView()).replace("</h1>", "</h1>" + bar);
+};
+const RM_ST = [["", "All"], ["pending", "Waiting for approval"], ["approved", "Approved"], ["rejected", "Rejected"], ["cancelled", "Cancelled by the person who asked"], ["failed", "Could not be done"], ["direct", "Done by a full admin"], ["done", "Done"]];
+const RM_TAG = {pending: "warn", approved: "ok", rejected: "bad", failed: "bad", direct: "", done: "", cancelled: ""};
+const rmQuery = () => { const f = (S.rm || {}).f || {}; return Object.keys(f).filter(k => f[k]).map(k => k + "=" + encodeURIComponent(f[k])).join("&"); };
+async function rmView() {
+  S.rm = S.rm || {f: {kind: ""}};
+  const f = S.rm.f, q = rmQuery();
+  const [wait, tr] = await Promise.all([api("/removals?status=pending"), api("/removals/trail" + (q ? "?" + q : ""))]);
+  mount(() => {
+    ["date_from", "date_to", "kind", "status", "q"].forEach(k => { const el = $("#rm_" + k); if (el && f[k]) el.value = f[k]; });
+    onSubmit("frm", async () => { S.rm.f = Object.fromEntries(["date_from", "date_to", "kind", "status", "q"].map(k => [k, val("rm_" + k)]).filter(([, v]) => v)); });
+  });
+  const money = n => n ? `<bdi dir="ltr">MVR ${fmtNum(n)}</bdi>` : "";
+  const waitRows = wait.requests.map(r => `<div class="cl"><div><b>${esc(t(r.label))}</b> ${tag(t("Waiting for approval"), "warn")}<br>${esc(r.summary || "")}${r.reason ? `<br><span class="hint">${esc(t("Reason"))}: ${esc(r.reason)}</span>` : ""}<br><span class="hint">${esc(t("Asked by {n}").replace("{n}", r.requested_by_name || "–"))} · ${esc(fmtTime(r.requested_at))}</span></div>`
+    + `<div class="seg"><button class="btn sm" data-do="rmApprove" data-id="${r.id}" data-name="${esc(r.summary || "")}">${esc(t("Approve"))}</button><button class="btn sm danger" data-do="rmReject" data-id="${r.id}" data-name="${esc(r.summary || "")}">${esc(t("reject"))}</button></div></div>`).join("");
+  const sel = (id, label, opts) => `<label>${esc(t(label))}<select id="${id}">${opts.map(([v, l]) => `<option value="${v}">${esc(t(l))}</option>`).join("")}</select></label>`;
+  const filters = `<form id="frm" class="row"><label>${esc(t("From"))}<input id="rm_date_from" type="date"></label><label>${esc(t("To"))}<input id="rm_date_to" type="date"></label>`
+    + sel("rm_kind", "Show", [["", "Everything"], ["money", "Money only"]]) + sel("rm_status", "status", RM_ST)
+    + `<label>${esc(t("search"))}<input id="rm_q" placeholder="${esc(t("Name, invoice or reason"))}"></label><button class="btn alt">${esc(t("Filter"))}</button></form>`
+    + `<p><button type="button" class="btn sm" data-do="rmPdf">${esc(t("Download void report (PDF)"))}</button></p>`;
+  const tt = tr.totals;
+  const st = (n, l) => `<div class="stat"><b>${n}</b>${esc(t(l))}</div>`;
+  const stats = `<div class="stats">${st(fmtNum(tt.entries), "Entries")}${st(money(tt.money_removed_mvr) || "0", "Money voided, waived, reversed or deleted")}${st(tt.waiting, "Waiting for approval")}${st(tt.rejected, "Rejected")}</div>`;
+  const row = x => `<tr><td><bdi dir="ltr">${esc(fmtTime(x.at))}</bdi></td><td><b>${esc(t(x.label))}</b><br><span class="hint">${esc(x.detail || "")}</span>${x.reason ? `<br><span class="hint">${esc(t("Reason"))}: ${esc(x.reason)}</span>` : ""}${x.note ? `<br><span class="hint">${esc(t("Note"))}: ${esc(x.note)}</span>` : ""}</td>`
+    + `<td>${money(x.amount_mvr)}</td><td>${esc(x.by || "–")}</td><td>${tag(t(x.status_text), RM_TAG[x.status] || "")}${x.decided_by ? `<br><span class="hint">${esc(x.decided_by)} · ${esc(fmtTime(x.decided_at))}</span>` : ""}</td></tr>`;
+  const tbl = tr.entries.length ? `<div class="scrollx"><table><caption class="sr-only">${esc(t("Deletions and voids"))}</caption><thead><tr><th scope="col">${esc(t("Time"))}</th><th scope="col">${esc(t("What"))}</th><th scope="col">MVR</th><th scope="col">${esc(t("Done or asked by"))}</th><th scope="col">${esc(t("status"))}</th></tr></thead><tbody>${tr.entries.map(row).join("")}</tbody></table></div>`
+    : `<p>${esc(t("Nothing was deleted, voided or cancelled in this period."))}</p>`;
+  return `<div class="panel"><h2>${esc(t("Waiting for your approval"))}${wait.waiting ? " " + tag(String(wait.waiting), "warn") : ""}</h2><p class="hint">${esc(t("rm_hint_full"))}</p>${waitRows || `<p class="hint">${esc(t("Nothing is waiting."))}</p>`}</div>`
+    + `<div class="panel"><h2>${esc(t("Deletions and voids"))}</h2><p class="hint">${esc(t("rm_trail_hint"))}</p>${filters}${stats}<p class="hint">${t("Times are Maldives time.")}</p>${tbl}</div>`;
+}
+DO.rmApprove = async d => { const v = await ui.ask(t("Approve") + ": " + d.name, {label: t("Note (optional)"), multiline: true, okText: t("Approve")}); if (v === null) return false; await api(`/removals/${d.id}/approve`, "POST", {note: v}); flash(t("Approved"), true); };
+DO.rmReject = async d => { const v = await ui.ask(t("reject") + ": " + d.name, {label: t("Why is it rejected?"), required: true, multiline: true, okText: t("reject"), danger: true}); if (!v) return false; await api(`/removals/${d.id}/reject`, "POST", {note: v}); flash(t("Rejected"), true); };
+DO.rmCancel = async d => { if (!await ui.confirm(t("rm_cancel_q"), {okText: t("Cancel the request")})) return false; await api(`/removals/${d.id}/cancel`, "POST", {}); flash(t("saved"), true); };
+DO.rmPdf = () => fetchFile("/removals/trail.pdf" + (rmQuery() ? "?" + rmQuery() : ""), {name: "void-report.pdf"});
+DO.rmOpen = () => { S.alTab = "removals"; go({view: "audit"}); return false; };
+// v0.8.77: at the top of Fees and Finance: a limited admin's own requests (with Cancel); for a full admin, how many wait for approval
+async function rmPanel() {
+  const w = await api("/removals?status=pending").catch(() => null);
+  if (!w || !w.waiting) return "";
+  if (w.can_decide) return `<div class="msg warn" role="status">${esc(t("rm_waiting_full").replace("{n}", w.waiting))} <button type="button" class="btn sm" data-do="rmOpen">${esc(t("Open"))}</button></div>`;
+  return `<div class="panel"><h2>${esc(t("Waiting for a full admin"))}</h2><p class="hint">${esc(t("rm_hint_limited"))}</p>${w.requests.map(r => `<div class="cl"><div><b>${esc(t(r.label))}</b><br>${esc(r.summary || "")}<br><span class="hint">${esc(fmtTime(r.requested_at))}</span></div><button class="btn sm alt" data-do="rmCancel" data-id="${r.id}">${esc(t("Cancel the request"))}</button></div>`).join("")}</div>`;
+}
+async function alView() {
   S.al = S.al || {page: 1, f: {}};
   const q = alQuery({per_page: AL_PER + 1, offset: (S.al.page - 1) * AL_PER});
   const drill = S.al.f.user_id || S.al.f.batch_id;
@@ -535,7 +584,7 @@ views.audit = async () => {
     + `<tr class="xrow" id="alx_${i}" hidden><td colspan="6" data-label=""><table class="kv nostack"><tbody>${kv("role", x.user_role && t(x.user_role))}${kv("Login ID", x.login_id)}${kv("batch", x.batch_id)}${kv("Old value", x.old_value)}${kv("New value", x.new_value)}${kv("IP", x.ip)}</tbody></table><p>${x.user_id ? `<button class="btn sm alt" data-do="alUser" data-id="${x.user_id}">${t("This user")}</button> ` : ""}${x.batch_id ? `<button class="btn sm alt" data-do="alBatch" data-id="${x.batch_id}">${t("This batch")}</button>` : ""}</p></td></tr>`).join("");
   const tbl = r.length ? `<table><caption class="sr-only">${esc(t("audit"))}</caption><thead><tr><th scope="col">${t("Time")}</th><th scope="col">${t("Who")}</th><th scope="col">${t("action")}</th><th scope="col">${t("Entity")}</th><th scope="col">${t("Detail")}</th><th scope="col"><span class="sr-only">${t("More")}</span></th></tr></thead><tbody>${rows}</tbody></table>` : `<p>${t("empty")}</p>`;
   return `<h1>${t("audit")}</h1><div class="panel">${filters}</div>${chips}<div class="panel">${nav}<p class="hint">${t("Times are Maldives time.")}</p>${tbl}${nav}</div>`;
-};
+}
 DO.alMore = (d, b) => { const x = $("#alx_" + d.id); x.hidden = !x.hidden; b.setAttribute("aria-expanded", x.hidden ? "false" : "true"); b.textContent = t(x.hidden ? "More" : "Less"); return false; };
 DO.alUser = d => { S.al = {page: 1, f: {user_id: d.id}}; window.scrollTo(0, 0); };
 DO.alBatch = d => { S.al = {page: 1, f: {batch_id: d.id}}; window.scrollTo(0, 0); };
@@ -613,7 +662,7 @@ async function fnExpensesPanels() {   // expenses, categories, receipts (Session
     + `<label>${t("Receipt (PDF, JPG or PNG)")}<input id="fx_file" type="file" accept=".pdf,.jpg,.jpeg,.png"></label>`
     + (ed && ed.has_receipt ? `<label><input id="fx_rm" type="checkbox"> ${t("Remove the current receipt")}</label>` : "")
     + `<button class="btn alt">${t(ed ? "Save" : "Add expense")}</button>${ed ? ` <button type="button" class="btn" data-do="fnCancel">${t("Cancel")}</button>` : ""}</form>`;
-  const body = r.items.map(x => `<tr><td>${esc(x.expense_date)}</td><td>${x.category_code ? `<span class="hint">${esc(x.category_code)}</span> ` : ""}${esc(x.category)}${x.category_kind === "capital" ? " " + tag(t("Capital")) : ""}</td><td>${x.supplier && x.supplier !== x.description ? `<b>${esc(x.supplier)}</b> · ` : ""}${esc(x.description || "")}${x.invoice_no ? ` <span class="hint">${esc(x.invoice_no)}</span>` : ""}${x.usd_amount ? ` <span class="hint">(USD ${esc(x.usd_amount)})</span>` : ""}${x.recurring_id ? " " + tag(t("rec_monthly")) : ""}${x.teacher_name ? " " + tag(t("Salary") + ": " + x.teacher_name, "ok") : ""}</td><td><bdi dir="ltr">${esc(x.amount_mvr)}</bdi></td><td>${x.has_receipt ? `<button class="btn sm alt" data-do="fnReceipt" data-id="${x.id}" data-name="${esc(x.receipt_name || "receipt")}">${t("Receipt")}</button>` : ""}</td>`
+  const body = r.items.map(x => `<tr><td>${esc(x.expense_date)}${rmTag("expense", x.id)}</td><td>${x.category_code ? `<span class="hint">${esc(x.category_code)}</span> ` : ""}${esc(x.category)}${x.category_kind === "capital" ? " " + tag(t("Capital")) : ""}</td><td>${x.supplier && x.supplier !== x.description ? `<b>${esc(x.supplier)}</b> · ` : ""}${esc(x.description || "")}${x.invoice_no ? ` <span class="hint">${esc(x.invoice_no)}</span>` : ""}${x.usd_amount ? ` <span class="hint">(USD ${esc(x.usd_amount)})</span>` : ""}${x.recurring_id ? " " + tag(t("rec_monthly")) : ""}${x.teacher_name ? " " + tag(t("Salary") + ": " + x.teacher_name, "ok") : ""}</td><td><bdi dir="ltr">${esc(x.amount_mvr)}</bdi></td><td>${x.has_receipt ? `<button class="btn sm alt" data-do="fnReceipt" data-id="${x.id}" data-name="${esc(x.receipt_name || "receipt")}">${t("Receipt")}</button>` : ""}</td>`
     + `<td><button class="btn sm alt" data-do="fnEdit" data-id="${x.id}">${t("Edit")}</button> <button class="btn sm" data-do="fnDel" data-id="${x.id}" data-name="${esc(x.expense_date + " · " + x.category + " · MVR " + x.amount_mvr)}">${t("Delete")}</button></td></tr>`).join("");
   const nav = `<p><button class="btn sm alt" data-do="fnPage" data-n="-1" ${S.fn.page <= 1 ? "disabled" : ""}>${t("Previous")}</button> ${t("Page")} ${S.fn.page} <button class="btn sm alt" data-do="fnPage" data-n="1" ${r.page * r.per_page >= r.count ? "disabled" : ""}>${t("Next")}</button></p>`;
   const catRows = cats.map(k => `<span class="chip">${k.code ? `<b>${esc(k.code)}</b> ` : ""}${esc(k.name)} (${k.expense_count})${k.kind === "capital" ? " · " + t("Capital") : ""}${k.is_active ? "" : " · " + t("inactive")} <button class="btn sm alt" data-do="fnCatToggle" data-id="${k.id}" data-on="${k.is_active ? 0 : 1}">${t(k.is_active ? "Make inactive" : "Make active")}</button> <button class="btn sm alt" data-do="fnCatEdit" data-id="${k.id}" data-name="${esc(k.name)}" data-code="${esc(k.code || "")}" data-kind="${k.kind || "operating"}">${t("Edit")}</button>${k.expense_count ? "" : ` <button class="btn sm" data-do="fnCatDel" data-id="${k.id}" data-name="${esc(k.name)}">${t("Delete")}</button>`}</span>`).join(" ");
@@ -641,8 +690,9 @@ DO.recEdit = async d => {
   await api("/recurring-expenses/" + d.id, "PATCH", {...v, end_month: v.end_month || null}); flash(t("rec_edit_done"), true);
 };
 views.finance = async () => {
-  const [dash, stmt, earn, exp] = await Promise.all([fnDashPanel(), fnStatementPanel(), feEarnPanel(), fnExpensesPanels()]);
-  return `<h1>${t("finance")}</h1>${dash}${stmt}${earn}${exp}`;
+  await rmLoad();   // v0.8.77
+  const [dash, stmt, earn, exp, rmp] = await Promise.all([fnDashPanel(), fnStatementPanel(), feEarnPanel(), fnExpensesPanels(), rmPanel()]);
+  return `<h1>${t("finance")}</h1>${rmp}${dash}${stmt}${earn}${exp}`;
 };
 DO.finPdf = () => { const f = (S.fr || {}).f || {}; return fetchFile("/finance/report.pdf?" + new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString(), {name: "finance-report.pdf"}); };   // v0.8.48
 DO.fnPage = d => { S.fn.page = Math.max(1, S.fn.page + (+d.n)); };
@@ -715,7 +765,7 @@ async function feEarnPanel() {
   const approved = !!r.approved, drafts = r.items.some(x => x.status === "draft");
   const rowsHtml = r.items.map(x => `<tr><td>${esc(x.teacher_name || "-")}</td><td>${esc(x.course_name)} ${esc(x.batch_code)}${x.late ? `<br>${tag(t("Collected late (accrued)"), "warn")} <span class="hint">${esc(x.booked_month || "")}</span>` : ""}</td><td>${fnMoney(x.collected_mvr)}</td><td>${x.share_percent}%</td><td>${fnMoney(x.teacher_share_mvr)}</td><td>${fnMoney(x.academy_share_mvr)}</td><td>${esc(t(x.status))}</td></tr>`).join("");
   const tRows = tt.items.map(x => `<tr><td>${esc(x.teacher_name)}</td><td>${fnMoney(x.earned_mvr)}</td><td>${fnMoney(x.paid_mvr)}</td><td><b>${fnMoney(x.outstanding_mvr)}</b></td><td><button class="btn sm" data-do="fePay" data-id="${x.teacher_id}" data-name="${esc(x.teacher_name)}" data-owed="${esc(x.outstanding_mvr)}">${esc(t("Record payment"))}</button></td></tr>`).join("");
-  const pRows = pays.map(x => `<tr${x.voided_at ? ' style="opacity:.5"' : ""}><td>${esc(x.paid_on)}</td><td>${esc(x.teacher_name)}</td><td>${fnMoney(x.amount_mvr)}</td><td>${esc(t("fx_m_" + x.method))} ${esc(x.reference || "")}</td><td>${x.voided_at ? esc(t("Voided")) : `<button class="btn sm danger" data-do="feVoid" data-id="${x.id}" data-name="${esc(x.teacher_name + " · MVR " + x.amount_mvr + " · " + x.paid_on)}">${esc(t("Void"))}</button>`}</td></tr>`).join("");
+  const pRows = pays.map(x => `<tr${x.voided_at ? ' style="opacity:.5"' : ""}><td>${esc(x.paid_on)}${rmTag("teacher_payment", x.id)}</td><td>${esc(x.teacher_name)}</td><td>${fnMoney(x.amount_mvr)}</td><td>${esc(t("fx_m_" + x.method))} ${esc(x.reference || "")}</td><td>${x.voided_at ? esc(t("Voided")) : `<button class="btn sm danger" data-do="feVoid" data-id="${x.id}" data-name="${esc(x.teacher_name + " · MVR " + x.amount_mvr + " · " + x.paid_on)}">${esc(t("Void"))}</button>`}</td></tr>`).join("");
   mount(() => { const el = $("#fe_month"); if (el) el.value = m; });
   return `<div class="panel"><h2>${t("Teacher earnings")}</h2><p class="hint">${esc(t("Share of the fees actually collected each month (registration fees are not included). Approve a finished month to lock it."))}</p>
     <div class="rowflex row"><label>${esc(t("Month"))}<input type="month" id="fe_month" placeholder="YYYY-MM" pattern="\\d{4}-\\d{2}"></label>

@@ -1,4 +1,4 @@
-"""v0.8.77: Office -> Updates. What has changed in the portal, for the admins, newest first.
+"""v0.8.78: Office -> Updates. What has changed in the portal, for the admins, newest first.
 
 Where the words come from
   - Every version already ships a CHANGES-v0.8.NN.md file (CORRECTIONS-v0.8.33.md for the UI corrections). This module reads those
@@ -14,7 +14,7 @@ Telling the admins
   - Each admin's newest version seen is kept (office_update_reads). Versions after it are marked "New", counted on the Updates tab and
     added to the Office badge, until the admin opens Updates. The first time, only the version running now counts as new.
 
-Dates: when the version first ran on this portal (office_updates.first_seen_at). Versions from before v0.8.77 use the dates in DATES.
+Dates: when the version first ran on this portal (office_updates.first_seen_at). Versions from before v0.8.78 use the dates in DATES.
 
 Routes (admins with the Office area; teachers and students are refused)
   GET  /api/office/updates              -> {current, seen_before, new, items: [{version, title, date, new}]}; marks everything as seen
@@ -29,7 +29,7 @@ FILE = re.compile(r"^(?:CHANGES|CORRECTIONS)-v(\d+)\.(\d+)\.(\d+)\.md$")
 TECH = re.compile(r"^(server|for the next session|checks run|checks|tests|technical)\b", re.I)
 NOTIFY_KIND = "portal_update"
 
-# Versions written before Office -> Updates existed: the day each was finished (Maldives time).
+# Versions written before Office -> Updates existed (v0.8.78): the day each was finished (Maldives time).
 DATES = {
     "0.8.33": "2026-11-12", "0.8.34": "2026-11-12", "0.8.35": "2026-11-12", "0.8.36": "2026-11-12", "0.8.37": "2026-11-12", "0.8.38": "2026-11-12",
     "0.8.39": "2026-11-13", "0.8.40": "2026-11-13", "0.8.41": "2026-11-13", "0.8.42": "2026-11-13", "0.8.43": "2026-11-13", "0.8.44": "2026-11-13",
@@ -38,7 +38,7 @@ DATES = {
     "0.8.57": "2026-11-16", "0.8.58": "2026-11-17", "0.8.59": "2026-11-17", "0.8.60": "2026-11-17", "0.8.61": "2026-11-18", "0.8.62": "2026-11-18",
     "0.8.63": "2026-11-18", "0.8.64": "2026-11-23", "0.8.65": "2026-12-05", "0.8.66": "2026-12-10", "0.8.67": "2026-12-10", "0.8.68": "2026-12-10",
     "0.8.69": "2026-12-13", "0.8.70": "2026-12-13", "0.8.71": "2026-12-14", "0.8.72": "2026-12-14", "0.8.73": "2026-12-14", "0.8.74": "2026-12-14",
-    "0.8.75": "2026-12-14", "0.8.76": "2026-12-14",
+    "0.8.75": "2026-12-14", "0.8.76": "2026-12-14", "0.8.77": "2026-12-14",
 }
 
 

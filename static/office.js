@@ -1,6 +1,6 @@
 /* v0.8.70: Office. Admin chats (teachers can be added), tasks with superadmin approval, the office documents library, the activity record,
    and the switch for pop-up notifications on this phone or computer (PUSH, also shown in the bell for everyone).
-   Parts (sub-tabs): Chats · Tasks · Notes (admins) · Approvals (superadmin) · Files · Activity (admins) · Updates (admins, v0.8.77).
+   Parts (sub-tabs): Chats · Tasks · Notes (admins) · Approvals (superadmin) · Files · Activity (admins) · Updates (admins, v0.8.78).
    Every file sent in a chat or on a task must be given a name; the server files it in Office -> Files with a number (DOC-2026-0001).
    An open chat checks for new messages every 5 seconds while it is on screen and redraws only the message list.
    Loaded after learning.js (tag, viewFile, download, apiForm, DO) and index.html (api, t, esc, $, render, tabs, flash, ui, fmtTime, mvToday). */
@@ -927,7 +927,7 @@ async function ofActivity() {
     <tbody>${rows || `<tr><td colspan="4">${esc(t("Nothing yet."))}</td></tr>`}</tbody></table></div></div>`;
 }
 
-/* ---------------- v0.8.77: updates (admins) ----------------
+/* ---------------- v0.8.78: updates (admins) ----------------
    What changed in each version of the portal, newest first, read by the server from the CHANGES files. The server marks every version as
    seen when this list loads; OF.upNew keeps the "New" marks on screen until the admin leaves the tab. */
 const upCss = document.createElement("style");

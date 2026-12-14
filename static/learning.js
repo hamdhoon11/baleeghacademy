@@ -57,7 +57,7 @@ document.addEventListener("click", async e => {
   busy(b, true);
   let again = true;
   try { again = (await DO[b.dataset.do](b.dataset, b)) !== false; }
-  catch (x) { busy(b, false); if (b.isConnected) showErr(b, x.message); else { flash(x.message); render(); } return; }
+  catch (x) { busy(b, false); if (x.pending) { flash(x.message, true); render(); return; } if (b.isConnected) showErr(b, x.message); else { flash(x.message); render(); } return; }
   busy(b, false);
   if (again) { staleBadges(); S.refocus = {do: b.dataset.do, id: b.dataset.id}; render(); }
   else if (b.isConnected && (document.activeElement === document.body || !document.activeElement)) b.focus();
@@ -91,11 +91,11 @@ document.addEventListener("change", e => {
 });
 DO.bulkClear = d => { S.bulk[d.g] = []; };
 async function bulkRun(g, fn) {   // runs fn(id) for every ticked row; a failure on one row does not stop the others
-  const ids = [...bulkSel(g)]; let done = 0; const bad = [];
-  for (const id of ids) { try { await fn(id); done++; } catch (x) { bad.push(x.message); } }
+  const ids = [...bulkSel(g)]; let done = 0, held = 0; const bad = [];
+  for (const id of ids) { try { await fn(id); done++; } catch (x) { if (x.pending) held++; else bad.push(x.message); } }   // v0.8.77: held = sent for approval
   S.bulk[g] = [];
   const why = [...new Set(bad)].slice(0, 3).join(" · ");
-  flash(t("bulk_done").replace("{n}", done).replace("{m}", ids.length) + (bad.length ? ` ${t("bulk_failed").replace("{n}", bad.length)}: ${why}` : ""), !bad.length);
+  flash(t("bulk_done").replace("{n}", done).replace("{m}", ids.length) + (held ? " " + t("rm_bulk_sent").replace("{n}", held) : "") + (bad.length ? ` ${t("bulk_failed").replace("{n}", bad.length)}: ${why}` : ""), !bad.length);
 }
 
 // ---------- shared pieces ----------

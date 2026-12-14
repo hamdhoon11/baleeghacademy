@@ -53,7 +53,7 @@ PLAN = {
     ("wa_log", "sent_by"): NULL, ("fee_notes", "updated_by"): NULL, ("applications", "contacted_by"): NULL, ("users", "account_changed_by"): NULL,
     # v0.8.70 Office: their memberships, read marks and phones go; what they wrote, sent and did stays as an office record (without the name);
     # tasks they gave move to the admin who removes them; tasks given to them stay, with nobody assigned (reassign them in Office -> Tasks)
-    ("office_members", "user_id"): DELETE, ("office_reads", "user_id"): DELETE, ("push_subs", "user_id"): DELETE, ("office_update_reads", "user_id"): DELETE,   # v0.8.77
+    ("office_members", "user_id"): DELETE, ("office_reads", "user_id"): DELETE, ("push_subs", "user_id"): DELETE, ("office_update_reads", "user_id"): DELETE,   # v0.8.78
     ("office_tasks", "created_by"): OWNER,
     ("office_threads", "created_by"): NULL, ("office_members", "added_by"): NULL, ("office_messages", "user_id"): NULL, ("office_messages", "deleted_by"): NULL,
     ("office_docs", "uploaded_by"): NULL, ("office_docs", "deleted_by"): NULL, ("office_tasks", "assigned_to"): NULL, ("office_tasks", "decided_by"): NULL,
@@ -64,6 +64,7 @@ PLAN = {
     # v0.8.73 test papers: a removed teacher's papers move to the admin who removes them (the academy keeps its exam papers); the head
     # teacher's comments and reviews stay without the name
     ("test_papers", "teacher_id"): OWNER, ("test_papers", "reviewed_by"): NULL, ("test_paper_files", "uploaded_by"): NULL, ("test_paper_comments", "user_id"): NULL,
+    ("removal_requests", "requested_by"): NULL, ("removal_requests", "decided_by"): NULL,   # v0.8.77: the trail stays, without the name
 }
 # columns without a database reference that still hold the person's id
 EXTRA_DELETE = (("login_events", "user_id"),)

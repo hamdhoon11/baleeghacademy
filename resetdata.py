@@ -23,7 +23,7 @@ Also usable from the command line (dry run by default, like the migrate scripts)
 import re
 
 PHRASE = "DELETE ALL DATA"
-KEEP = ("users", "settings", "audit_log", "audit_unlock", "schema_meta", "counters", "server_errors", "office_updates", "office_update_reads")   # v0.8.49: server_errors kept (support information, like the log)   # users: admins stay, see wipe()   # v0.8.77: the portal's version history and the admins' "seen" marks for Office -> Updates stay
+KEEP = ("users", "settings", "audit_log", "audit_unlock", "schema_meta", "counters", "server_errors", "office_updates", "office_update_reads")   # v0.8.49: server_errors kept (support information, like the log)   # users: admins stay, see wipe()   # v0.8.78: the portal's version history and the admins' "seen" marks for Office -> Updates stay
 _TABLE = re.compile(r"CREATE TABLE IF NOT EXISTS (\w+)", re.I)
 
 # words for the preview; a table not listed here is shown by its own name
@@ -42,7 +42,8 @@ LABELS = {"users": "Teacher and student accounts", "students": "Student profiles
           "office_messages": "Office messages", "office_docs": "Office documents", "office_tasks": "Office tasks", "office_task_events": "Office task history",
           "push_subs": "Phones with pop-up notifications on",   # v0.8.70
           "office_notes": "Office notes",   # v0.8.76
-          "test_papers": "Test papers", "test_paper_files": "Test paper files", "test_paper_comments": "Test paper comments"}   # v0.8.73
+          "test_papers": "Test papers", "test_paper_files": "Test paper files", "test_paper_comments": "Test paper comments",   # v0.8.73
+          "removal_requests": "Deletion and void requests"}   # v0.8.77
 
 
 def table_refs(script):

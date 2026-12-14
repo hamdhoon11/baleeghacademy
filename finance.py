@@ -266,6 +266,8 @@ def register(app, c, today):
     def exp_delete(eid):
         cur = one(BASE + " WHERE e.id=?", (eid,))
         if not cur: return err("Expense not found", 404)
+        held = c.removal_gate("expense_delete", "expense", eid, f"{cur['expense_date']} · {cur['category']} · MVR {cur['amount_mvr']} {cur['description'] or ''}".strip(), cur["amount_mvr"])   # v0.8.77
+        if held: return held
         row = one("SELECT receipt_file FROM expenses WHERE id=?", (eid,))
         db().execute("UPDATE expenses SET teacher_id=NULL WHERE id=?", (eid,)); salary_sync(eid, {})   # v0.8.51: the matching teacher payment is voided
         db().execute("DELETE FROM expenses WHERE id=?", (eid,))

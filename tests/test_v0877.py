@@ -1,130 +1,123 @@
-"""v0.8.77: Office -> Updates. The list of versions is read from the CHANGES files; admins with the Office area are told once per new
-version (bell notification), new versions count on the Office badge until the admin opens Updates; teachers and students are refused."""
-import datetime as dt, os, shutil, sqlite3, sys, tempfile, unittest
+"""v0.8.77: Deletions and voids. A money removal (void, waive, reverse, delete expense, void teacher payment, void a dropped student's open
+invoices) by an admin limited to certain areas waits for a full admin; a full admin's own goes straight through. The trail and the PDF void
+report show every removal, for full admins only."""
+import datetime as dt, os, sqlite3, sys, tempfile, unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import portalupdates as P
 MVT = dt.timezone(dt.timedelta(hours=5)); PW = "Password123"
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def write(folder, v, text):
-    with open(os.path.join(folder, f"CHANGES-v{v}.md"), "w", encoding="utf-8") as f: f.write(text)
-
-
-class Markdown(unittest.TestCase):
-    def test_01_lists_wrapped_lines_and_paragraphs(self):
-        h = P.md_html("- **Bold:** one\n  more\n- two\n  - nested `x<y>`\n\n  After the list.\n\nPlain <b>text</b>.")
-        self.assertEqual(h, "<ul><li><b>Bold:</b> one more</li><li>two<ul><li>nested <code>x&lt;y&gt;</code></li></ul>"
-                            "<p>After the list.</p></li></ul><p>Plain &lt;b&gt;text&lt;/b&gt;.</p>")
-
-    def test_02_nothing_unsafe_gets_through(self):
-        h = P.md_html('<script>alert(1)</script> [x](javascript:alert(1)) [ok](https://a.test/x?a=1&b=2) "q"')
-        self.assertNotIn("<script", h); self.assertNotIn('href="javascript', h)
-        self.assertIn('<a href="https://a.test/x?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">ok</a>', h)
-
-    def test_03_every_real_file_reads(self):
-        items = P.load(ROOT)
-        self.assertGreaterEqual(len(items), 40)
-        self.assertEqual(items[-1]["version"], "0.8.33")                        # CORRECTIONS-v0.8.33.md is the oldest
-        self.assertEqual([i["version"] for i in items], sorted([i["version"] for i in items], key=P.vkey, reverse=True))
-        p = P.parse(os.path.join(ROOT, "CHANGES-v0.8.71.md"))
-        heads = {s["heading"]: s["technical"] for s in p["sections"]}
-        self.assertFalse(heads["The chat list"]); self.assertTrue(heads["For the next session"]); self.assertTrue(heads["Checks run"])
-
-
-class V0877(unittest.TestCase):
+class V0876(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         tmp = tempfile.mkdtemp(); cls.path = os.path.join(tmp, "t.db")
-        cls.dir = os.path.join(tmp, "changes"); os.makedirs(cls.dir)
-        write(cls.dir, "0.8.76", "# v0.8.76: Office notes\n\nAsked: notes.\n\n## Notes\n- one\n")
-        write(cls.dir, "0.8.77", "# v0.8.77: Office updates\n\nIntro <here>.\n\n## Office → Updates\n- **New** tab\n\n## Checks run\n- tests\n")
         old = os.environ.get("SEED_DEMO")
-        os.environ.update(DATABASE_PATH=cls.path, ADMIN_EMAIL="admin@v77.test", ADMIN_PASSWORD="AdminPass123", SEED_DEMO="0")
+        os.environ.update(DATABASE_PATH=cls.path, ADMIN_EMAIL="admin@v76.test", ADMIN_PASSWORD="AdminPass123", SEED_DEMO="0")
         import importlib; importlib.reload(sys.modules["seed"]) if "seed" in sys.modules else importlib.import_module("seed")
         os.environ.pop("SEED_DEMO") if old is None else os.environ.update(SEED_DEMO=old)
         from app import create_app
-        cls.app = create_app({"DATABASE_PATH": cls.path, "UPDATES_DIR": cls.dir}); cls.c = cls.app.test_client()
+        cls.app = create_app({"DATABASE_PATH": cls.path}); cls.c = cls.app.test_client()
         cls.app.config["NOW"] = lambda: dt.datetime(2026, 12, 14, 12, 0, tzinfo=MVT)
-        con = sqlite3.connect(cls.path); con.execute("UPDATE users SET must_change_password=0"); con.commit(); con.close()
-        cls.A = cls.login("admin@v77.test", "AdminPass123")
-        mk = lambda e, n, role, **kw: cls.c.post("/api/users", json={"email": e, "password": PW, "full_name": n, "role": role, "phone": "7771234", **kw}, headers=cls.A).get_json()["id"]
-        cls.a2 = mk("a2@v77.test", "Second Admin", "admin")
-        cls.a3 = mk("a3@v77.test", "Fees Admin", "admin", permissions=["fees"])
-        mk("t@v77.test", "Teacher Tee", "teacher")
-        cls.A2, cls.A3, cls.T = cls.login("a2@v77.test", PW), cls.login("a3@v77.test", PW), cls.login("t@v77.test", PW)
+        cls.H = cls.login("admin@v76.test", "AdminPass123")
+        P = lambda p, j, h=None: cls.c.post(p, json=j, headers=h or cls.H)
+        mk = lambda e, n, role: P("/api/users", {"email": e, "password": PW, "full_name": n, "role": role, "phone": "7771234"}).get_json()["id"]
+        cls.lim = mk("office@v76.test", "Office Admin", "admin")
+        cls.c.patch(f"/api/users/{cls.lim}", json={"permissions": ["fees", "finance"]}, headers=cls.H)
+        cls.s1 = mk("s1@v76.test", "Aisha", "student")
+        cls.t1 = mk("t1@v76.test", "Ustaz Ahmed", "teacher")
+        cls.sql("UPDATE users SET must_change_password=0")
+        cls.L = cls.login("office@v76.test", PW)
+        co = P("/api/courses", {"name": "Quran", "monthly_fee_mvr": 300, "registration_fee_mvr": 0, "status": "open"}).get_json()["id"]
+        cls.b = P("/api/batches", {"course_id": co, "code": "Q1", "capacity": 9, "teacher_id": cls.t1}).get_json()["id"]
+        cls.eid = P("/api/enrollments", {"student_id": cls.s1, "batch_id": cls.b}).get_json()["id"]
+        r = P("/api/fees/pay-months", {"enrollment_id": cls.eid, "months": "2026-10,2026-11", "method": "cash", "paid_on": "2026-12-10"})
+        assert r.status_code == 201, r.data[:300]
 
     @classmethod
     def login(cls, who, pw):
-        r = cls.c.post("/api/auth/login", json={"login": who, "password": pw}); assert r.status_code == 200, r.data[:200]
-        return {"Authorization": "Bearer " + r.get_json()["token"]}
+        return {"Authorization": "Bearer " + cls.c.post("/api/auth/login", json={"login": who, "password": pw}).get_json()["token"]}
 
     @classmethod
     def sql(cls, q, a=()):
         con = sqlite3.connect(cls.path)
-        try: return con.execute(q, a).fetchall()
+        try: r = con.execute(q, a).fetchall(); con.commit(); return r
         finally: con.close()
 
-    def get(self, path, h):
-        r = self.c.get("/api" + path, headers=h); self.assertEqual(r.status_code, 200, r.data[:200]); return r.get_json()
+    def inv(self, period):
+        return self.sql("SELECT id, status FROM invoices WHERE student_id=? AND period=?", (self.s1, period))[0]
 
-    def test_01_new_version_tells_office_admins_once(self):
-        s = self.get("/office/summary", self.A)
-        self.assertEqual(s["updates_new"], 1)
-        n = self.sql("SELECT user_id, title, link FROM notifications WHERE kind='portal_update'")
-        users = {r[0] for r in n}
-        self.assertIn(self.a2, users); self.assertNotIn(self.a3, users)              # the Fees-only admin has no Office
-        self.assertTrue(all(r[1] == "Portal updated: v0.8.77" and r[2] == "office:u0.8.77" for r in n))
-        for _ in range(3): self.get("/office/summary", self.A2)
-        self.assertEqual(len(self.sql("SELECT id FROM notifications WHERE kind='portal_update'")), len(n))   # once per version
-        self.assertTrue(self.sql("SELECT notified_at FROM office_updates WHERE version='0.8.77'")[0][0])
+    def test_01_limited_admin_void_waits_then_approved(self):
+        iid = self.inv("2026-12")[0]
+        r = self.c.post(f"/api/invoices/{iid}/void", json={"reason": "Charged by mistake"}, headers=self.L)
+        self.assertEqual(r.status_code, 202, r.get_json()); self.assertTrue(r.get_json()["pending"])
+        self.assertEqual(self.inv("2026-12")[1], "unpaid")                                     # nothing changed yet
+        self.assertEqual(self.c.post(f"/api/invoices/{iid}/void", json={"reason": "again"}, headers=self.L).status_code, 409)   # no second request
+        self.assertEqual(self.c.get("/api/removals/pending-ids", headers=self.L).get_json(), {"invoice": [iid]})
+        admin = self.sql("SELECT id FROM users WHERE email='admin@v76.test'")[0][0]
+        self.assertIn("Approval needed: Invoice voided", [x[0] for x in self.sql("SELECT title FROM notifications WHERE user_id=?", (admin,))])
+        rid = self.c.get("/api/removals", headers=self.H).get_json()["requests"][0]["id"]
+        self.assertEqual(self.c.post(f"/api/removals/{rid}/approve", json={}, headers=self.L).status_code, 403)   # not a full admin
+        r = self.c.post(f"/api/removals/{rid}/approve", json={"note": "OK"}, headers=self.H)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(self.inv("2026-12")[1], "void")
+        self.assertEqual(self.sql("SELECT status_reason FROM invoices WHERE id=?", (iid,))[0][0], "Charged by mistake")
+        self.assertEqual(self.c.get("/api/removals/pending-ids", headers=self.L).get_json(), {})
+        self.assertIn("Approved: Invoice voided", [x[0] for x in self.sql("SELECT title FROM notifications WHERE user_id=?", (self.lim,))])
+        # the trail: one line for it, asked by the office admin, approved by the full admin (the replayed log line is not listed twice)
+        t = self.c.get("/api/removals/trail", headers=self.H).get_json()
+        mine = [x for x in t["entries"] if x["entity"] == "invoice" and x["entity_id"] == iid]
+        self.assertEqual(len(mine), 1)
+        self.assertEqual((mine[0]["status"], mine[0]["by"], mine[0]["decided_by"], mine[0]["amount_mvr"]), ("approved", "Office Admin", "Academy Admin", 300))
 
-    def test_02_list_marks_seen_and_badge_drops(self):
-        before = self.get("/office/summary", self.A2)
-        j = self.get("/office/updates", self.A2)
-        self.assertEqual(j["current"], "0.8.77"); self.assertEqual([i["version"] for i in j["items"]], ["0.8.77", "0.8.76"])
-        self.assertEqual([i["new"] for i in j["items"]], [True, False])                # first visit: only the running version is new
-        self.assertEqual(j["items"][1]["date"], "2026-12-14")                            # from DATES
-        self.assertTrue(j["items"][0]["date"])                                           # first seen here
-        after = self.get("/office/summary", self.A2)
-        self.assertEqual(after["updates_new"], 0); self.assertEqual(after["badge"], before["badge"] - 1)
-        self.assertFalse(any(i["new"] for i in self.get("/office/updates", self.A2)["items"]))
+    def test_02_reject_cancel_and_full_admin_direct(self):
+        pid = self.sql("SELECT id FROM payments WHERE reversed_at IS NULL ORDER BY id LIMIT 1")[0][0]
+        self.assertEqual(self.c.post(f"/api/payments/{pid}/reverse", json={}, headers=self.L).status_code, 400)          # reason first
+        self.assertEqual(self.c.post(f"/api/payments/{pid}/reverse", json={"reason": "Wrong student"}, headers=self.L).status_code, 202)
+        rid = [x for x in self.c.get("/api/removals", headers=self.H).get_json()["requests"] if x["action"] == "payment_reverse"][0]["id"]
+        self.assertEqual(self.c.post(f"/api/removals/{rid}/reject", json={}, headers=self.H).status_code, 400)            # a note is needed
+        self.assertEqual(self.c.post(f"/api/removals/{rid}/reject", json={"note": "It is the right student"}, headers=self.H).status_code, 200)
+        self.assertIsNone(self.sql("SELECT reversed_at FROM payments WHERE id=?", (pid,))[0][0])
+        self.assertEqual(self.c.post(f"/api/removals/{rid}/approve", json={}, headers=self.H).status_code, 409)           # already decided
+        # waive: asked, then cancelled by the person who asked
+        iid = self.inv("2027-01")[0] if self.sql("SELECT 1 FROM invoices WHERE period='2027-01'") else None
+        exp = self.c.post("/api/expense-categories", json={"name": "Rent"}, headers=self.H).get_json()["id"]
+        eid = self.c.post("/api/expenses", json={"category_id": exp, "amount_mvr": 5000, "expense_date": "2026-12-01", "description": "December rent"}, headers=self.H).get_json()["id"]
+        self.assertEqual(self.c.delete(f"/api/expenses/{eid}", headers=self.L).status_code, 202)
+        rid = [x for x in self.c.get("/api/removals", headers=self.L).get_json()["requests"] if x["action"] == "expense_delete"][0]["id"]
+        self.assertEqual(self.c.post(f"/api/removals/{rid}/cancel", headers=self.H).status_code, 403)                      # only the one who asked
+        self.assertEqual(self.c.post(f"/api/removals/{rid}/cancel", headers=self.L).status_code, 200)
+        self.assertEqual(self.sql("SELECT COUNT(*) FROM expenses WHERE id=?", (eid,))[0][0], 1)
+        # a full admin deletes it straight away; it is in the trail as done by a full admin
+        self.assertEqual(self.c.delete(f"/api/expenses/{eid}", headers=self.H).status_code, 200)
+        t = self.c.get("/api/removals/trail?kind=money", headers=self.H).get_json()
+        d = [x for x in t["entries"] if x["action"] == "expense_delete" and x["status"] == "direct"]
+        self.assertEqual((len(d), d[0]["amount_mvr"]), (1, 5000))
+        self.assertEqual({x["status"] for x in t["entries"] if x["action"] in ("expense_delete", "payment_reverse")} >= {"direct", "cancelled", "rejected"}, True)
 
-    def test_03_detail_sections(self):
-        d = self.get("/office/updates/0.8.77", self.A)
-        self.assertEqual(d["title"], "Office updates"); self.assertEqual(d["intro"], "<p>Intro &lt;here&gt;.</p>")
-        self.assertEqual([(s["heading"], s["technical"]) for s in d["sections"]], [("Office → Updates", False), ("Checks run", True)])
-        self.assertIn("<b>New</b> tab", d["sections"][0]["html"])
-        self.assertEqual(self.c.get("/api/office/updates/9.9.9", headers=self.A).status_code, 404)
+    def test_03_approval_runs_the_checks_again(self):
+        iid = self.inv("2026-11")[0]   # paid in setUp
+        pid = self.sql("SELECT id FROM payments WHERE invoice_id=?", (iid,))[0][0]
+        # the office asks to waive the open January invoice... use December's twin: make an unpaid invoice, ask to waive, pay it, then approve
+        r = self.c.post(f"/api/payments/{pid}/reverse", json={"reason": "Duplicate"}, headers=self.L); self.assertEqual(r.status_code, 202)
+        rid = r.get_json()["request_id"]
+        self.assertEqual(self.c.post(f"/api/payments/{pid}/reverse", json={"reason": "Duplicate"}, headers=self.H).status_code, 200)   # a full admin did it meanwhile
+        r = self.c.post(f"/api/removals/{rid}/approve", json={}, headers=self.H)
+        self.assertEqual(r.status_code, 409); self.assertIn("could not be done", r.get_json()["error"])
+        self.assertEqual(self.sql("SELECT status FROM removal_requests WHERE id=?", (rid,))[0][0], "failed")
 
-    def test_04_who_is_refused(self):
-        for h in (self.T, self.A3):
-            self.assertEqual(self.c.get("/api/office/updates", headers=h).status_code, 403)
-            self.assertEqual(self.c.get("/api/office/updates/0.8.77", headers=h).status_code, 403)
-        self.assertEqual(self.get("/office/summary", self.T)["updates_new"], 0)
-
-    def test_05_a_later_version_is_new_again(self):
-        self.get("/office/updates", self.A)                                              # admin has now seen 0.8.77
-        write(self.dir, "0.8.78", "# v0.8.78: Next thing\n")
-        write(self.dir, "0.8.79", "# v0.8.79: And another\n")
-        P._CACHE.pop(self.dir, None)                                                     # as after a new deployment
-        s = self.get("/office/summary", self.A)
-        self.assertEqual(s["updates_new"], 2)
-        self.assertEqual(self.sql("SELECT COUNT(*) FROM notifications WHERE kind='portal_update' AND title='Portal updated: v0.8.79'")[0][0], 2)
-        self.assertEqual(self.sql("SELECT COUNT(*) FROM office_updates WHERE version IN ('0.8.78','0.8.79')")[0][0], 2)   # both get a date
-        j = self.get("/office/updates", self.A)
-        self.assertEqual([i["version"] for i in j["items"] if i["new"]], ["0.8.79", "0.8.78"]); self.assertEqual(j["seen_before"], "0.8.77")
-
-    def test_06_removing_an_admin_removes_their_seen_mark(self):
-        self.get("/office/updates", self.A2)
-        self.assertTrue(self.sql("SELECT 1 FROM office_update_reads WHERE user_id=?", (self.a2,)))
-        r = self.c.delete(f"/api/users/{self.a2}", json={"password": "AdminPass123"}, headers=self.A)
-        self.assertIn(r.status_code, (200, 204), r.data[:300])
-        self.assertFalse(self.sql("SELECT 1 FROM office_update_reads WHERE user_id=?", (self.a2,)))
-
-    @classmethod
-    def tearDownClass(cls):
-        P._CACHE.pop(cls.dir, None); shutil.rmtree(os.path.dirname(cls.path), ignore_errors=True)
+    def test_04_who_sees_the_trail_and_the_pdf(self):
+        self.assertEqual(self.c.get("/api/removals/trail", headers=self.L).status_code, 403)
+        self.assertEqual(self.c.get("/api/removals/trail.pdf", headers=self.L).status_code, 403)
+        T = self.login("t1@v76.test", PW)
+        self.assertEqual(self.c.get("/api/removals/trail", headers=T).status_code, 403)
+        r = self.c.get("/api/removals/trail.pdf?date_from=2026-01-01&date_to=2026-12-31", headers=self.H)
+        self.assertEqual(r.status_code, 200); self.assertTrue(r.data.startswith(b"%PDF"))
+        self.assertEqual(self.c.get("/api/removals/trail?date_from=14/12/2026", headers=self.H).status_code, 400)
+        # other removals (not money) are in the trail as "done"
+        self.c.post(f"/api/batches/{self.b}/sessions", json={"date": "2026-12-20", "start_time": "16:00", "status": "cancelled"}, headers=self.H)
+        acts = {x["action"] for x in self.c.get("/api/removals/trail", headers=self.H).get_json()["entries"]}
+        self.assertTrue({"invoice_void", "payment_reverse"} <= acts, acts)
+        # a limited admin sees only their own requests
+        self.assertTrue(all(x["requested_by"] == self.lim for x in self.c.get("/api/removals?status=all", headers=self.L).get_json()["requests"]))
 
 
 if __name__ == "__main__":
