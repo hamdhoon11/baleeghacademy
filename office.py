@@ -242,17 +242,22 @@ def register(app, c):
         out = []
         for t in ts:
             if t["archived_at"] and request.args.get("archived") != "1" and not t["unread"]: continue
-            last = one("SELECT m.body,m.kind,m.doc_id,m.deleted_at,u.full_name FROM office_messages m LEFT JOIN users u ON u.id=m.user_id WHERE m.thread_id=? ORDER BY m.id DESC LIMIT 1", (t["id"],))
+            last = one("SELECT m.body,m.kind,m.doc_id,m.deleted_at,m.user_id,u.full_name FROM office_messages m LEFT JOIN users u ON u.id=m.user_id WHERE m.thread_id=? ORDER BY m.id DESC LIMIT 1", (t["id"],))
             preview = ""
             if last:
                 if last["deleted_at"]: preview = "Message removed"
                 else:
                     d = doc_brief(last["doc_id"])
                     preview = (last["body"] or "") or (f"📎 {d['doc_no']} {d['title']}" if d else "")
-                    if last["kind"] != "system" and last["full_name"]: preview = f"{last['full_name'].split(' ')[0]}: {preview}"
+                    if last["kind"] != "system" and last["user_id"] == uid: preview = f"You: {preview}"
+                    elif last["kind"] != "system" and last["full_name"] and t["kind"] != "direct": preview = f"{last['full_name'].split(' ')[0]}: {preview}"
             names = ["All admins"] if t["kind"] == "admins" else [r["full_name"] for r in rows(
                 "SELECT u.full_name FROM office_members m JOIN users u ON u.id=m.user_id WHERE m.thread_id=? AND m.removed_at IS NULL ORDER BY u.full_name", (t["id"],))]
-            out.append({"id": t["id"], "kind": t["kind"], "name": thread_name(t), "members": names, "unread": t["unread"], "muted": t["muted"],
+            other = None
+            if t["kind"] == "direct":
+                o = one("SELECT u.role FROM office_members m JOIN users u ON u.id=m.user_id WHERE m.thread_id=? AND m.user_id<>? LIMIT 1", (t["id"], uid))
+                other = o["role"] if o else None
+            out.append({"id": t["id"], "kind": t["kind"], "name": thread_name(t), "members": names, "other_role": other, "unread": t["unread"], "muted": t["muted"],
                         "member": t["member"], "archived": bool(t["archived_at"]), "last_at": t["last_message_at"] or t["created_at"], "preview": preview[:120]})
         return jsonify(threads=out, can_create=admin, is_super=sup())
 
@@ -399,8 +404,16 @@ def register(app, c):
         else: ms = list(reversed(rows(MQ + " WHERE m.thread_id=? ORDER BY m.id DESC LIMIT ?", (tid, PAGE))))
         oldest = ms[0]["id"] if ms else None
         more = bool(oldest and one("SELECT 1 AS x FROM office_messages WHERE thread_id=? AND id<? LIMIT 1", (tid, oldest)))
-        sig = one("SELECT COUNT(*) AS n, MAX(id) AS last, MAX(COALESCE(edited_at,'')) AS e, MAX(COALESCE(deleted_at,'')) AS d FROM office_messages WHERE thread_id=?", (tid,))
+        sig = one("SELECT COUNT(*) AS n, MAX(id) AS last, MAX(COALESCE(edited_at,'')) AS e, MAX(COALESCE(deleted_at,'')) AS d, "
+                  "(SELECT COALESCE(SUM(last_read_id),0) FROM office_reads r WHERE r.thread_id=?) AS r FROM office_messages WHERE thread_id=?", (tid, tid))
         member = is_member(t)
+        mine = reads(tid, me())
+        my_last_read = mine["last_read_id"] if mine else 0   # v0.8.71: where the "unread messages" line goes, before this visit marks them read
+        others = [u for u in member_ids(t) if u != me()]
+        if others:   # v0.8.71: ✓✓ ticks: the newest message every other member has read
+            rmap = {r["user_id"]: r["last_read_id"] for r in rows(f"SELECT user_id,last_read_id FROM office_reads WHERE thread_id=? AND user_id IN ({','.join('?' * len(others))})", (tid, *others))}
+            seen_upto = min(rmap.get(u, 0) for u in others)
+        else: seen_upto = 0
         if member and sig["last"] and request.args.get("peek") != "1":
             set_read(tid, me(), last_id=sig["last"]); db().commit()
         supers = set(super_list())
@@ -409,8 +422,8 @@ def register(app, c):
         r = reads(tid, me())
         return jsonify(thread={"id": tid, "kind": t["kind"], "name": thread_name(t), "archived": bool(t["archived_at"]), "member": member,
                                "can_post": can_post(t), "can_manage": can_manage(t), "muted": bool(r and r["muted"]), "members": mem},
-                       messages=[msg_shape(m, supers) for m in ms], more=more,
-                       signature="|".join(str(sig[k] or "") for k in ("n", "last", "e", "d")))
+                       messages=[msg_shape(m, supers) for m in ms], more=more, my_last_read=my_last_read, seen_upto=seen_upto, me=me(),
+                       signature="|".join(str(sig[k] or "") for k in ("n", "last", "e", "d", "r")))
 
     @app.post("/api/office/threads/<int:tid>/messages")
     @OFF
