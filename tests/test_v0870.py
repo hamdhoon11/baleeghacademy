@@ -289,6 +289,30 @@ class V0870(unittest.TestCase):
             push.real_send({"endpoint": "https://x", "p256dh": "a", "auth": "b"}, {"title": "t"}, {"private": "k"}, "mailto:a@b.c")
             self.assertEqual(seen["headers"]["Urgency"], "normal")
 
+    def test_13_read_ticks_unread_line_and_previews(self):   # v0.8.71
+        tid = self.j("post", "/office/threads", self.A, 201, json={"kind": "group", "title": "Ticks", "member_ids": [self.t_id, self.t2_id]})["id"]
+        m1 = self.j("post", f"/office/threads/{tid}/messages", self.A, 201, json={"body": "one"})["id"]
+        j = self.j("get", f"/office/threads/{tid}/messages", self.A)
+        self.assertLess(j["seen_upto"], m1)                       # nobody else has read it: one grey tick
+        self.assertEqual(j["me"], self.a_id)
+        t1 = self.j("get", f"/office/threads/{tid}/messages", self.T)
+        self.assertEqual(t1["my_last_read"], 0)                   # Tariq's first visit: everything is unread
+        self.assertLess(self.j("get", f"/office/threads/{tid}/messages", self.A)["seen_upto"], m1)   # Tina has not read it yet
+        sig = self.j("get", f"/office/threads/{tid}/messages", self.A)["signature"]
+        self.j("get", f"/office/threads/{tid}/messages", self.T2)
+        j = self.j("get", f"/office/threads/{tid}/messages", self.A)
+        self.assertGreaterEqual(j["seen_upto"], m1)               # both read it: blue ticks
+        self.assertNotEqual(j["signature"], sig)                  # reading changes the signature, so the ticks update without a new message
+        m2 = self.j("post", f"/office/threads/{tid}/messages", self.A, 201, json={"body": "two"})["id"]
+        self.assertEqual(self.j("get", f"/office/threads/{tid}/messages", self.T)["my_last_read"], m1)   # the unread line goes before "two"
+        prev = {t["id"]: t["preview"] for t in self.j("get", "/office/threads", self.A)["threads"]}
+        self.assertEqual(prev[tid], "You: two")
+        self.assertEqual({t["id"]: t["preview"] for t in self.j("get", "/office/threads", self.T)["threads"]}[tid], "Aisha: two")
+        dm = self.c.post("/api/office/threads", headers=self.T, json={"kind": "direct", "member_ids": [self.S_id()]}).get_json()["id"]   # may exist already
+        self.j("post", f"/office/threads/{dm}/messages", self.T, 201, json={"body": "salaam"})
+        row = {t["id"]: t for t in self.j("get", "/office/threads", self.S)["threads"]}[dm]
+        self.assertEqual((row["preview"], row["other_role"]), ("salaam", "teacher"))   # a direct chat needs no name before the text
+
 
 if __name__ == "__main__":
     unittest.main()

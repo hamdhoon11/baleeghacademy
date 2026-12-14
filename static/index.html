@@ -589,11 +589,11 @@ const store = {   // localStorage can be off or full; navigation must still work
 const navClosed = () => { try { return JSON.parse(store.get("navClosed:" + S.user.id) || "[]"); } catch (_) { return []; } };
 
 // ---- Session 9: navigation state. go(patch) changes S and adds a browser history entry, so Back closes a detail screen before it leaves the tab. ----
-const NAV_KEYS = ["view", "eu", "em", "ec", "eb", "si", "ti", "aid", "sel"];
+const NAV_KEYS = ["view", "eu", "em", "ec", "eb", "si", "ti", "aid", "sel", "ofc"];   // ofc: the open Office chat (v0.8.71)
 // the S key that holds the open detail screen of each tab (student or teacher record, an editor, an open assignment, an application being reviewed)
-const DETAIL_KEY = {people: "eu", enrollments: "em", courses: "ec", batches: "eb", student_information: "si", teacher_information: "ti", assignments: "aid", classroom: "aid", admissions: "sel"};
+const DETAIL_KEY = {people: "eu", enrollments: "em", courses: "ec", batches: "eb", student_information: "si", teacher_information: "ti", assignments: "aid", classroom: "aid", admissions: "sel", office: "ofc"};
 // Session 1: what a tab click clears (S.sb, the chosen course, stays)
-const TAB_RESET = {eu: null, em: null, ec: null, eb: null, si: null, ti: null, aid: null, sel: null, result: null, tmp: null};
+const TAB_RESET = {eu: null, em: null, ec: null, eb: null, si: null, ti: null, aid: null, sel: null, ofc: null, result: null, tmp: null};
 const navState = () => Object.fromEntries(NAV_KEYS.map(k => [k, S[k] ?? null]));
 const detailOpen = () => { const k = DETAIL_KEY[S.view]; return !!(k && S[k]); };
 function go(patch = {}, {replace = false} = {}) {
