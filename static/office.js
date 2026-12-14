@@ -26,6 +26,9 @@ ofCss.textContent = `.oftask{display:block;width:100%;text-align:start;backgroun
 .wpush{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:12px;padding:.45rem .7rem;margin:0 0 .8rem;font-size:.88rem}
 .wpush span{flex:1 1 14rem}
 @media (max-width:880px){.ofintro{display:none}}
+/* v0.8.79: on a phone the Office tabs wrap onto a second line instead of scrolling sideways, so none is hidden off the screen (the
+   superadmin has eight: Chats, Tasks, Notes, Approvals, Files, Activity, Updates, Urgent alerts) */
+@media (max-width:880px){.subtabs[data-tabs=of]{flex-wrap:wrap;overflow-x:visible;position:static;gap:.35rem}.subtabs[data-tabs=of] button{padding:.45rem .8rem;font-size:.92rem}}
 /* v0.8.71: chats like WhatsApp and Messenger */
 .wapp{--wbg:#e7eeec;--wmeta:#5f7177;display:grid;grid-template-columns:minmax(17rem,22rem) 1fr;height:max(520px,calc(100dvh - 15rem));border-radius:14px;overflow:hidden;background:#fff;border:1px solid var(--line);box-shadow:0 2px 10px rgba(7,59,69,.06)}
 .wi{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
