@@ -1524,5 +1524,7 @@
   "tp_del_q": "Delete this test paper with every version and comment? This cannot be undone.",
   "Test paper files": "Test paper files",
   "Test paper comments": "Test paper comments",
-  "Tap to open": "Tap to open"
+  "Tap to open": "Tap to open",
+  "Registration fee": "Registration fee",
+  "No fee of this type": "No fee of this type"
 }
