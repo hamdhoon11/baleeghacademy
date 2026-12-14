@@ -156,7 +156,8 @@ async function fxSendPaid(ids, v) {
   if (v.notify) fd.append("notify", "1");
   if (v.file) fd.append("file", v.file);
   const r = await apiForm("/payments/mark-paid", fd);
-  return t("fx_marked_paid").replace("{n}", r.payments.length).replace("{m}", fmtNum(r.total_mvr)) + (r.warnings.length ? " " + r.warnings.join(" ") : "");   // the message to show
+  const noSlip = !v.file && (v.method || "bank_transfer") !== "cash" ? " " + t("Recorded without a slip: it is listed under “Payments without a slip” in Record payment, where you can attach it later.") : "";   // v0.8.81
+  return t("fx_marked_paid").replace("{n}", r.payments.length).replace("{m}", fmtNum(r.total_mvr)) + (r.warnings.length ? " " + r.warnings.join(" ") : "") + noSlip;   // the message to show
 }
 DO.fxPaid = async d => {
   const bal = +d.bal;
@@ -268,13 +269,15 @@ const FXG = {paid: ["g-paid", "✓", "Paid"], waived: ["g-waived", "–", "Waive
   unpaid: ["g-unpaid", "○", "Not paid"], overdue: ["g-over", "!", "Overdue"]};
 function fxGrid(g) {
   if (!g.batches.length) return `<p>${esc(t("No fees for these months."))}</p>`;
-  const legend = `<p class="hint m0">${Object.values(FXG).map(([c, i, l]) => `<span class="gc ${c}" aria-hidden="true">${i}</span> ${esc(t(l))}`).join(" &nbsp; ")}</p><p class="hint">${esc(t("Tap a red or yellow month to fill in the payment form below."))}</p>`;
+  const legend = `<p class="hint m0">${Object.values(FXG).map(([c, i, l]) => `<span class="gc ${c}" aria-hidden="true">${i}</span> ${esc(t(l))}`).join(" &nbsp; ")} &nbsp; <sup class="gns" aria-hidden="true">📎</sup> ${esc(t("Paid, slip not uploaded"))}</p><p class="hint">${esc(t("Tap a red or yellow month to fill in the payment form below."))}</p>`;
   let colName = m => fxMon(m);   // v0.8.75: a month, or the Registration fee column (set per batch below)
   const cell = (x, m) => {
     if (!x) return `<td class="c"><span class="gc g-none" title="${esc(t(/^\d{4}-\d{2}$/.test(m) ? "No fee this month" : "No fee of this type"))}">·</span></td>`;
     const [cls, ic, lab] = FXG[x.status], pay = ["unpaid", "overdue", "partial"].includes(x.status);
-    const tip = `${colName(m)}${x.n > 1 ? ` (${x.n})` : ""} · ${t(lab)} · MVR ${x.due}` + (x.paid ? ` · ${t("Paid")} ${x.paid}` : "") + (x.paid_on ? ` (${x.paid_on})` : "") + (x.balance ? ` · ${t("to pay")} ${x.balance}` : "");
-    const inner = `<span aria-hidden="true">${ic}</span> ${pay ? x.balance.toLocaleString("en") : x.status === "paid" ? x.paid.toLocaleString("en") : ""}`;
+    const tip = `${colName(m)}${x.n > 1 ? ` (${x.n})` : ""} · ${t(lab)} · MVR ${x.due}` + (x.paid ? ` · ${t("Paid")} ${x.paid}` : "") + (x.paid_on ? ` (${x.paid_on})` : "") + (x.balance ? ` · ${t("to pay")} ${x.balance}` : "")
+      + (x.noslip && x.paid > 0 ? ` · ${t("Slip not uploaded")}` : "");
+    const ns = x.noslip && x.paid > 0;   // v0.8.81: paid (in part or full) without a slip
+    const inner = `<span aria-hidden="true">${ic}</span> ${pay ? x.balance.toLocaleString("en") : x.status === "paid" ? x.paid.toLocaleString("en") : ""}${ns ? `<sup class="gns" aria-hidden="true">📎</sup>` : ""}`;
     return `<td class="c">${pay ? `<button type="button" class="gc ${cls}" data-do="fxRecPick" data-id="${x.id}" title="${esc(tip)}" aria-label="${esc(tip)}">${inner}</button>` : `<span class="gc ${cls}" title="${esc(tip)}" aria-label="${esc(tip)}">${inner}</span>`}</td>`;
   };
   return legend + g.batches.map(b => {
@@ -309,6 +312,46 @@ DO.fxGridPdf = async () => {   // v0.8.54: the grid as shown (same batch, months
   const f = S.fxRec || {}, q = fxGridQ(f);
   await fetchFile("/fees/status-grid.pdf" + (q ? "?" + q : ""), {name: "fee-status.pdf"}); return false;
 };
+// v0.8.81: payments recorded without a slip. Listed until a slip is attached or the office says none is needed. One slip can be attached
+// to several ticked payments (one transfer for several months). Bank transfers and "other" by default; cash only when ticked.
+function fxNsPanel(d, f) {
+  const n = d.total, list = d.payments;
+  const row = p => `<div class="cl"><label class="inl nsck"><input type="checkbox" class="nschk" value="${p.id}" aria-label="${esc(t("Tick") + " " + p.student_name + " " + p.receipt_no)}"></label>`
+    + `<div><b>${esc(p.student_name || "")}</b>${p.student_code ? ` <span class="hint">${esc(p.student_code)}</span>` : ""} · ${mvr(fmtNum(p.amount_mvr))} · ${esc(t("fx_m_" + p.method))}`
+    + `<br><span class="chip">${esc(t("For"))} ${esc(p.period ? fxMon(p.period) : (p.description || t("Other")))}</span> ${p.course_name ? `<span class="hint">${esc(p.course_name)} ${esc(p.batch_code || "")}</span>` : ""}`
+    + `<br><span class="hint">${esc(t("Paid on"))} ${ltr(p.paid_on)} · ${ltr(p.receipt_no)}${p.reference ? " · " + esc(t("fx_reference")) + " " + esc(p.reference) : ""}${p.recorded_by_name ? " · " + esc(t("recorded by")) + " " + esc(p.recorded_by_name) : ""}</span></div>`
+    + `<div class="seg"><button type="button" class="btn sm" data-do="fxSlipLater" data-id="${p.id}" data-n="${esc(p.student_name)}" data-a="${p.amount_mvr}" data-r="${esc(p.receipt_no)}">${esc(t("Attach slip"))}</button>`
+    + `<button type="button" class="btn sm alt" data-do="fxNoSlip" data-id="${p.id}" data-n="${esc(p.student_name)}" data-r="${esc(p.receipt_no)}">${esc(t("No slip needed"))}</button></div></div>`;
+  return `<details class="sub nsl" id="fx_ns" ${n ? "open" : ""}><summary><b>📎 ${esc(t("Payments without a slip"))}</b> ${n ? tag(String(n), "warn") : tag("0", "ok")}`
+    + `<span class="hint"> · ${esc(t(n ? "marked paid, but no payment slip was uploaded" : "every payment has its slip"))}</span></summary>`
+    + `<p class="hint">${esc(t("Attach the slip when you get it, or choose “No slip needed” (paid by cheque, slip lost) to take it off this list. Tick several to attach one slip that covered them all."))}${f.batch || f.q ? " " + esc(t("Filtered as above.")) : ""}</p>`
+    + `<p class="rowflex"><label class="inl"><input type="checkbox" id="fxns_cash" ${S.fxNs.cash ? "checked" : ""}> ${esc(t("Include cash payments"))}${!S.fxNs.cash && d.cash_without_slip ? ` <span class="hint">(${d.cash_without_slip})</span>` : ""}</label>`
+    + (n > 1 ? `<button type="button" class="btn sm alt" id="fxns_bulk" data-do="fxSlipLaterBulk" disabled>${esc(t("Attach one slip to the ticked payments"))}</button>` : "") + `</p>`
+    + (list.map(row).join("") || `<p class="msg ok m0">${esc(t("Nothing missing."))}</p>`) + (n >= 500 ? `<p class="hint">${esc(t("Showing the latest 500."))}</p>` : "") + `</details>`;
+}
+function fxNsWire() {
+  const c = $("#fxns_cash"); if (c) c.onchange = () => { S.fxNs.cash = c.checked; render(); };
+  const upd = () => { const b = $("#fxns_bulk"); if (b) { const k = document.querySelectorAll(".nschk:checked").length; b.disabled = k < 2; b.textContent = t("Attach one slip to the ticked payments") + (k ? ` (${k})` : ""); } };
+  document.querySelectorAll(".nschk").forEach(x => x.onchange = upd); upd();
+}
+async function fxAttachSlip(ids, title, hint) {
+  const v = await ui.form(title, [{id: "file", label: t("Payment slip (PDF, JPG or PNG)"), type: "file", accept: FX_SLIP_ACCEPT, required: true}], {okText: t("Attach slip"), hint});
+  if (!v || !v.file) return false;
+  const fd = new FormData(); fd.append("payment_ids", ids.join(",")); fd.append("file", v.file);
+  const r = await apiForm("/payments/slip", fd);
+  flash(t("Slip attached to {n} payment(s).").replace("{n}", r.attached.length) + (r.warnings.length ? " " + r.warnings.join(" ") : ""), !r.warnings.length);
+}
+DO.fxSlipLater = d => fxAttachSlip([+d.id], t("Attach slip") + " · " + (d.r || ""), `${d.n || ""} · MVR ${fmtNum(+d.a || 0)}`);
+DO.fxSlipLaterBulk = () => {
+  const ids = [...document.querySelectorAll(".nschk:checked")].map(x => +x.value); if (!ids.length) return false;
+  return fxAttachSlip(ids, t("Attach one slip") + " · " + ids.length, t("The same slip is attached to each ticked payment (one transfer that covered them all)."));
+};
+DO.fxNoSlip = async d => {
+  const v = await ui.ask(t("No slip needed") + " · " + (d.r || ""), {label: t("Why is there no slip?"), required: true, maxlength: 200, okText: t("save"), hint: (d.n || "") + " · " + t("for example: paid by cheque, slip lost")});
+  if (v == null) return false; await api(`/payments/${d.id}/no-slip`, "POST", {reason: v}); flash(t("Taken off the list."), true);
+};
+DO.fxNoSlipUndo = async d => { await api(`/payments/${d.id}/no-slip`, "POST", {undo: true}); flash(t("Back on the list of payments without a slip."), true); };
+
 // v0.8.67: money received now for other fee months (months with no invoice yet too), and moving a payment to the month it was for
 function fxPmPanel(studs, d) {
   const pm = S.fxPm || {}, list = (studs || []).filter(s => s.is_active !== 0).sort((a, b) => (a.full_name || "").localeCompare(b.full_name || ""));
@@ -465,9 +508,12 @@ const FX = {
     const qs = new URLSearchParams(Object.entries({batch_id: f.batch, period: f.period, q: f.q}).filter(([, v]) => v)).toString();
     const gq = fxGridQ(f);
     const pm = S.fxPm = S.fxPm || {sid: ""};
-    const [inv, pays, bl, grid, studs, pmd] = await Promise.all([api("/invoices?status=open"), api("/payments" + (qs ? "?" + qs : "")), api("/batches").catch(() => []),
+    const ns = S.fxNs = S.fxNs || {cash: false};   // v0.8.81: payments without a slip
+    const nsq = new URLSearchParams(Object.entries({batch_id: f.batch, q: f.q, include_cash: ns.cash ? "1" : ""}).filter(([, v]) => v)).toString();
+    const [inv, pays, bl, grid, studs, pmd, nsl] = await Promise.all([api("/invoices?status=open"), api("/payments" + (qs ? "?" + qs : "")), api("/batches").catch(() => []),
       f.batch === "none" ? {months: [], batches: []} : api("/fees/status-grid?" + gq).catch(() => ({months: [], batches: []})),
-      api("/users?role=student").catch(() => []), pm.sid ? api("/fees/pay-months?student_id=" + pm.sid).catch(() => null) : null]);
+      api("/users?role=student").catch(() => []), pm.sid ? api("/fees/pay-months?student_id=" + pm.sid).catch(() => null) : null,
+      api("/payments/missing-slips" + (nsq ? "?" + nsq : "")).catch(() => ({payments: [], total: 0, cash_without_slip: 0}))]);
     const key = i => i.batch_id ? String(i.batch_id) : "none";
     const shown = inv.filter(i => (!f.batch || key(i) === f.batch) && (!f.period || i.period === f.period) && (!f.q || (i.student_name || "").toLowerCase().includes(f.q.toLowerCase())));
     S.fxRecInv = inv;
@@ -481,6 +527,7 @@ const FX = {
       for (const id of ["fxrf_b", "fxrf_m", "fxrf_s"]) { const el = $("#" + id); if (el) el.onchange = () => { S.fxRec = rd(); render(); }; }
       if (fi) fi.onchange = () => { const x = inv.find(i => i.id === +fi.value); if (x && $("#fxp_a")) $("#fxp_a").value = x.balance; };
       fxPmWire(pmd);
+      fxNsWire();
     });
     // filters: batch, fee month, name (they narrow both the open fees and the payments below)
     const batches = [...new Map(inv.filter(i => i.batch_id).map(i => [String(i.batch_id), `${i.course_name || ""} ${i.batch_code || ""}`.trim()])).entries()];
@@ -503,14 +550,15 @@ const FX = {
     const open = grp.map(([k, g]) => `<details class="sub" ${grp.length === 1 || f.batch ? "open" : ""}><summary><b>${esc(g.name)}</b> <span class="hint">· ${g.people.size} ${esc(t(g.people.size === 1 ? "student" : "students"))} · ${mvr(g.total.toLocaleString("en"))} ${esc(t("to pay"))}</span></summary>`
       + [...g.people.values()].sort((a, b) => a.name.localeCompare(b.name)).map(pe => `<div class="cl"><span>${esc(pe.name)}</span><span class="seg">${pe.items.sort((a, b) => a.period.localeCompare(b.period)).map(i => `<button type="button" class="btn sm ${i.status === "slip_submitted" ? "alt" : ""}" data-do="fxRecPick" data-id="${i.id}" title="${esc(i.number)}">${esc(fxMon(i.period))} · ${mvr(i.balance)}${i.status === "slip_submitted" ? " · " + esc(t("Slip sent")) : ""}</button>`).join("")}</span></div>`).join("")
       + `</details>`).join("");
-    return `<div class="panel"><h2>${t("fx_tab_record")}</h2>${filt}
+    return `<div class="panel"><h2>${t("fx_tab_record")}</h2>${filt}${fxNsPanel(nsl, f)}
       <h3>${esc(t("Fee status by batch"))}</h3><p class="seg"><button type="button" class="btn sm alt" data-do="fxGridPdf">${esc(t("Download PDF"))}</button><button type="button" class="btn sm alt" data-do="fxGridXlsx">${esc(t("Download Excel"))}</button></p>${fxGrid(grid)}${open ? `<h3>${esc(t("Other invoices"))}</h3>${open}` : ""}${!inv.length ? `<p class="msg ok">${t("fx_nothing_open")}</p>` : ""}
       ${fxPmPanel(studs, pmd)}
       <h3 id="fxp_h">${esc(t("Record a payment"))}</h3>${shown.length ? `<form id="fxp" class="row">${field("fxp_i", t("fx_invoice"), "", shown.map(i => [i.id, `${fxMon(i.period)} · ${i.student_name} · ${i.course_name ? i.course_name + " " + (i.batch_code || "") : (i.description || "")} · MVR ${i.balance}`]))}
       <label>${t("fx_amount_received")}<input id="fxp_a" type="number" min="1" step="1" inputmode="numeric" required></label>${field("fxp_m", t("fx_method"), "", ["cash", "bank_transfer", "other"].map(m => [m, t("fx_m_" + m)]))}
       <label>${t("date")}<input id="fxp_d" type="date" max="${mvToday()}" value="${mvToday()}"></label><label>${t("fx_reference")}<input id="fxp_r"></label><label>${t("fx_note")}<input id="fxp_n"></label><label>${t("fx_attach_slip")}<input id="fxp_f" type="file" accept="${FX_SLIP_ACCEPT}"><span class="hint">${t("fx_attach_slip_hint")}</span></label><label class="inl"><input id="fxp_t" type="checkbox" checked> ${t("fx_tell_student")}</label><button class="btn alt">${t("fx_record")}</button></form>` : `<p>${t("empty")}</p>`}</div>
       <div class="panel"><h2>${t("fx_payments")}</h2><p class="hint">${esc(t("Each payment shows the fee month it paid for, and the day it was paid."))}${f.batch || f.period || f.q ? " " + esc(t("Filtered as above.")) : ""}</p>${pays.slice(0, 100).map(p => `<div class="cl ${p.reversed_at ? "off" : ""}"><div><b>${esc(p.student_name)}</b>${rmTag("payment", p.id)} · ${mvr(p.amount_mvr)} · ${t("fx_m_" + p.method)}<br><span class="chip">${esc(t("For"))} ${esc(fxMon(p.period))}</span> ${p.course_name ? `<span class="hint">${esc(p.course_name)} ${esc(p.batch_code || "")}</span>` : ""}<br><span class="hint">${esc(t("Paid on"))} ${ltr(p.paid_on)} · ${ltr(p.receipt_no)} · ${ltr(p.invoice_number)}${p.reversed_at ? " · " + esc(p.reverse_reason || "") : ""}</span></div>
-      <div class="seg">${p.reversed_at ? tag(t("fx_reversed"), "bad") : `${p.slip_id ? `<button class="btn sm alt" data-do="fxView" data-id="${p.slip_id}" data-name="${esc(p.slip_file_name || "slip")}">${t("fx_view_slip")}</button>` : ""}<button class="btn sm" data-do="fxRcpt" data-id="${p.id}" data-no="${esc(p.receipt_no)}">${t("fx_receipt")}</button>${p.invoice_kind === "monthly" && p.enrollment_id ? `<button class="btn sm alt" data-do="fxMove" data-id="${p.id}" data-m="${esc(p.period)}" data-n="${esc(p.student_name)}" data-a="${p.amount_mvr}">${esc(t("Move to another month"))}</button>` : ""}<button class="btn sm" data-do="fxRev" data-id="${p.id}">${t("fx_reverse")}</button>`}</div></div>`).join("") || `<p>${t("empty")}</p>`}</div>`;
+      ${!p.reversed_at && p.needs_slip ? `<br>${tag(t("Slip not uploaded"), "warn")}` : !p.reversed_at && p.no_slip_at ? `<br><span class="chip">${esc(t("No slip needed"))}: ${esc(p.no_slip_reason || "")}</span> <button type="button" class="linkbtn hint" data-do="fxNoSlipUndo" data-id="${p.id}">${esc(t("Undo"))}</button>` : ""}
+      <div class="seg">${p.reversed_at ? tag(t("fx_reversed"), "bad") : `${p.slip_id ? `<button class="btn sm alt" data-do="fxView" data-id="${p.slip_id}" data-name="${esc(p.slip_file_name || "slip")}">${t("fx_view_slip")}</button>` : p.method !== "gateway" ? `<button class="btn sm" data-do="fxSlipLater" data-id="${p.id}" data-n="${esc(p.student_name)}" data-a="${p.amount_mvr}" data-r="${esc(p.receipt_no)}">${esc(t("Attach slip"))}</button>` : ""}<button class="btn sm" data-do="fxRcpt" data-id="${p.id}" data-no="${esc(p.receipt_no)}">${t("fx_receipt")}</button>${p.invoice_kind === "monthly" && p.enrollment_id ? `<button class="btn sm alt" data-do="fxMove" data-id="${p.id}" data-m="${esc(p.period)}" data-n="${esc(p.student_name)}" data-a="${p.amount_mvr}">${esc(t("Move to another month"))}</button>` : ""}<button class="btn sm" data-do="fxRev" data-id="${p.id}">${t("fx_reverse")}</button>`}</div></div>`).join("") || `<p>${t("empty")}</p>`}</div>`;
   },
   async discounts() {
     const [ds, fams, en, st] = await Promise.all([api("/discounts"), api("/families"), api("/enrollments"), api("/users?role=student")]);

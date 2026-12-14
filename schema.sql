@@ -382,6 +382,8 @@ CREATE TABLE IF NOT EXISTS payments (
   reversed_at TEXT,
   reversed_by INTEGER REFERENCES users(id),
   reverse_reason TEXT
+  -- v0.8.81 (added by dbx.init_schema): no_slip_reason, no_slip_by, no_slip_at: the office said this payment needs no slip (lost, paid by
+  -- cheque...), so it leaves the "Payments without a slip" list in Fees -> Record payment
 );
 CREATE TABLE IF NOT EXISTS reminders (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

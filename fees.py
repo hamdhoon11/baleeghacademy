@@ -1223,7 +1223,9 @@ def register(app, c):
         rs = rows("SELECT i.id, i.period, i.kind, i.status, i.due_date, i.amount_due_mvr-i.waived_mvr AS due, i.paid_mvr AS paid, i.amount_due_mvr-i.waived_mvr-i.paid_mvr AS balance, "
                   "i.batch_id, b.code AS batch_code, c.name AS course_name, u.id AS student_id, COALESCE(u.full_name, i.customer_name) AS full_name, s.student_code, "
                   "rt.id AS rt_id, rt.code AS rt_code, rt.name AS rt_name, "
-                  "(SELECT MAX(p.paid_on) FROM payments p WHERE p.invoice_id=i.id AND p.reversed_at IS NULL) AS paid_on "
+                  "(SELECT MAX(p.paid_on) FROM payments p WHERE p.invoice_id=i.id AND p.reversed_at IS NULL) AS paid_on, "
+                  "(SELECT COUNT(*) FROM payments p WHERE p.invoice_id=i.id AND p.reversed_at IS NULL AND p.slip_id IS NULL AND p.no_slip_at IS NULL "
+                  "AND p.method IN ('bank_transfer','other')) AS noslip "   # v0.8.81: paid without a slip
                   "FROM invoices i LEFT JOIN batches b ON b.id=i.batch_id LEFT JOIN courses c ON c.id=b.course_id LEFT JOIN users u ON u.id=i.student_id "
                   "LEFT JOIN students s ON s.user_id=i.student_id" + RT_JOIN + " WHERE " + " AND ".join(w)
                   + " ORDER BY c.name, b.code, full_name, i.period, i.id", args)
@@ -1253,9 +1255,10 @@ def register(app, c):
             if cell:   # two invoices in one column (rare): add them up, keep the worse state
                 cell.update(due=cell["due"] + r["due"], paid=cell["paid"] + r["paid"], balance=cell["balance"] + max(r["balance"], 0), n=cell.get("n", 1) + 1,
                             status=max(cell["status"], st, key=order.index), id=cell["id"] if cell["balance"] > 0 else r["id"],
-                            paid_on=max(filter(None, [cell["paid_on"], r["paid_on"]]), default=None))
+                            paid_on=max(filter(None, [cell["paid_on"], r["paid_on"]]), default=None), noslip=cell.get("noslip") or bool(r["noslip"]))
             else:
-                p["cells"][k] = {"id": r["id"], "status": st, "due": r["due"], "paid": r["paid"], "balance": max(r["balance"], 0), "due_date": r["due_date"], "paid_on": r["paid_on"]}
+                p["cells"][k] = {"id": r["id"], "status": st, "due": r["due"], "paid": r["paid"], "balance": max(r["balance"], 0), "due_date": r["due_date"], "paid_on": r["paid_on"],
+                                 "noslip": bool(r["noslip"])}
             mm = b["months"][k]; mm["due"] += r["due"]; mm["collected"] += r["paid"]; mm["outstanding"] += max(r["balance"], 0)
         for b in out.values():   # Registration first, then the other types by name
             b["extras"].sort(key=lambda e: (e["key"] != "reg", e["label"].lower()))
@@ -1433,8 +1436,102 @@ def register(app, c):
                " LEFT JOIN payment_slips s ON s.id=p.slip_id"
                + (" WHERE " + " AND ".join(w) if w else "") + " ORDER BY p.id DESC LIMIT 500")
         out = rows(sql, a)
-        for p in out: p["invoice_number"] = inv_no({"period": p["period"], "id": p["invoice_id"]})
+        for p in out:
+            p["invoice_number"] = inv_no({"period": p["period"], "id": p["invoice_id"]})
+            p["needs_slip"] = needs_slip(p)   # v0.8.81
         return jsonify(out)
+
+    # ---------- v0.8.81: payments recorded without a slip: listed in Record payment, a slip can be attached later ----------
+    SLIP_METHODS = ("bank_transfer", "other")   # cash has no bank slip; it is listed only when asked (include_cash=1)
+
+    def needs_slip(p, cash=False):
+        return bool(not p["reversed_at"] and not p["slip_id"] and not p.get("no_slip_at") and (p["method"] in SLIP_METHODS or (cash and p["method"] == "cash")))
+
+    @app.get("/api/payments/missing-slips")
+    @auth("admin", perm="fees")
+    def pay_missing_slips():
+        """Payments still without a slip: not reversed, no slip attached, not marked "no slip needed". Bank transfers and "other" by default;
+        include_cash=1 adds cash. &batch_id= ("none" = no batch) &q= (student name). Newest payment first."""
+        a = request.args
+        methods = SLIP_METHODS + (("cash",) if a.get("include_cash") in ("1", "true") else ())
+        w = ["p.reversed_at IS NULL", "p.slip_id IS NULL", "p.no_slip_at IS NULL", f"p.method IN ({','.join('?' * len(methods))})"]
+        args = list(methods)
+        bid = a.get("batch_id", "")
+        if bid == "none": w.append("i.batch_id IS NULL")
+        elif bid.isdigit(): w.append("i.batch_id=?"); args.append(int(bid))
+        if a.get("q"): w.append("LOWER(COALESCE(u.full_name, i.customer_name, '')) LIKE ?"); args.append("%" + a["q"].strip().lower()[:60] + "%")
+        rs = rows("SELECT p.id, p.invoice_id, p.amount_mvr, p.method, p.paid_on, p.reference, p.receipt_no, p.created_at, i.period, i.kind AS invoice_kind, i.description, "
+                  "COALESCE(u.full_name, i.customer_name) AS student_name, st.student_code, c.name AS course_name, b.code AS batch_code, rb.full_name AS recorded_by_name "
+                  "FROM payments p JOIN invoices i ON i.id=p.invoice_id LEFT JOIN users u ON u.id=p.student_id LEFT JOIN students st ON st.user_id=p.student_id "
+                  "LEFT JOIN courses c ON c.id=i.course_id LEFT JOIN batches b ON b.id=i.batch_id LEFT JOIN users rb ON rb.id=p.recorded_by "
+                  "WHERE " + " AND ".join(w) + " ORDER BY p.paid_on DESC, p.id DESC LIMIT 500", args)
+        for p in rs: p["invoice_number"] = inv_no({"period": p["period"], "id": p["invoice_id"]})
+        cash = one("SELECT COUNT(*) AS n FROM payments WHERE reversed_at IS NULL AND slip_id IS NULL AND no_slip_at IS NULL AND method='cash'")["n"]
+        return jsonify(payments=rs, total=len(rs), cash_without_slip=cash)
+
+    @app.post("/api/payments/slip")
+    @auth("admin", perm="fees")
+    def pay_attach_slip():
+        """Attach a slip to payments recorded without one. Multipart: `file` and `payment_ids` (one, or several that the same transfer
+        covered; at most 24). The file is stored once; each payment gets its own verified slip row, as when the slip is attached while
+        marking paid, so it never enters Slips to check."""
+        d = request.form.to_dict() if request.form else body()
+        ids = []
+        for x in str(d.get("payment_ids") or d.get("payment_id") or "").split(","):
+            x = x.strip()
+            if not x: continue
+            if not x.isdigit(): return err("Choose the payments")
+            if int(x) not in ids: ids.append(int(x))
+        if not ids: return err("Choose the payments")
+        if len(ids) > 24: return err("Attach a slip to at most 24 payments at a time")
+        ps = []
+        for pid in ids:
+            p = one("SELECT p.*, COALESCE(u.full_name, i.customer_name) AS student_name FROM payments p JOIN invoices i ON i.id=p.invoice_id LEFT JOIN users u ON u.id=p.student_id WHERE p.id=?", (pid,))
+            if not p: return err(f"Payment {pid} not found", 404)
+            if p["reversed_at"]: return err(f"{p['receipt_no']} was reversed", 409)
+            if p["slip_id"]: return err(f"{p['receipt_no']} ({p['student_name']}) already has a slip", 409)
+            ps.append(p)
+        f = request.files.get("file")
+        if not (f and f.filename): return err("Choose the slip file (PDF, JPG or PNG)")
+        slip, e_ = take_slip()
+        if e_: return e_
+        name, digest, shown = slip
+        try:
+            others = rows("SELECT s.id, s.invoice_id, i.period, COALESCE(u.full_name, i.customer_name) AS student_name FROM payment_slips s JOIN invoices i ON i.id=s.invoice_id "
+                          "LEFT JOIN users u ON u.id=s.student_id WHERE s.file_hash=? AND s.status='verified'", (digest,))
+            out = []
+            for p in ps:
+                sid = db().execute("INSERT INTO payment_slips(invoice_id,student_id,file,file_name,file_hash,amount_mvr,transfer_date,reference,status,reviewed_by,reviewed_at,created_at) "
+                                   "VALUES(?,?,?,?,?,?,?,?,'verified',?,?,?)",
+                                   (p["invoice_id"], p["student_id"], name, shown, digest, p["amount_mvr"], p["paid_on"], p["reference"], g.user["id"], stamp(), stamp())).lastrowid
+                db().execute("UPDATE payments SET slip_id=?, no_slip_reason=NULL, no_slip_by=NULL, no_slip_at=NULL WHERE id=? AND slip_id IS NULL", (sid, p["id"]))
+                audit_c("payment_slip_attach", "payment", p["id"], f"{p['receipt_no']}, {p['student_name']}, {p['amount_mvr']} MVR: slip {sid} attached later")
+                out.append({"payment_id": p["id"], "slip_id": sid, "receipt_no": p["receipt_no"]})
+            db().commit()
+        except Exception:
+            db().rollback(); drop_slip(slip)
+            raise
+        warn = [f"The same file was already accepted for {o['student_name']} ({inv_no({'period': o['period'], 'id': o['invoice_id']})}). Check it is not the same payment." for o in others]
+        return jsonify(attached=out, warnings=warn), 201
+
+    @app.post("/api/payments/<int:pid>/no-slip")
+    @auth("admin", perm="fees")
+    def pay_no_slip(pid):
+        """{reason}: this payment needs no slip (lost, cheque...), so it leaves the list. {undo: true} puts it back."""
+        d = body()
+        p = one("SELECT * FROM payments WHERE id=?", (pid,))
+        if not p: return err("Payment not found", 404)
+        if p["slip_id"]: return err("This payment already has a slip", 409)
+        if d.get("undo"):
+            db().execute("UPDATE payments SET no_slip_reason=NULL, no_slip_by=NULL, no_slip_at=NULL WHERE id=?", (pid,))
+            audit_c("payment_no_slip_undo", "payment", pid, p["receipt_no"])
+        else:
+            reason = reason_of(d)
+            if not reason: return err("Say why there is no slip (for example: paid by cheque, slip lost)")
+            db().execute("UPDATE payments SET no_slip_reason=?, no_slip_by=?, no_slip_at=? WHERE id=?", (reason, g.user["id"], stamp(), pid))
+            audit_c("payment_no_slip", "payment", pid, f"{p['receipt_no']}: {reason}")
+        db().commit()
+        return jsonify(ok=True)
 
     @app.post("/api/payments/<int:pid>/reverse")
     @auth("admin", perm="fees")

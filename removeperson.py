@@ -60,6 +60,7 @@ PLAN = {
     ("office_task_events", "user_id"): NULL,
     # v0.8.76 Office notes: their PRIVATE notes are deleted first (remove() below; nobody else may read them); their SHARED notes stay and
     # move to the admin who removes them, so the team keeps them
+    ("payments", "no_slip_by"): NULL,   # v0.8.81
     ("office_notes", "created_by"): OWNER, ("office_notes", "updated_by"): NULL, ("office_notes", "done_by"): NULL, ("office_notes", "deleted_by"): NULL,
     # v0.8.73 test papers: a removed teacher's papers move to the admin who removes them (the academy keeps its exam papers); the head
     # teacher's comments and reviews stay without the name
