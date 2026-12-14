@@ -1,10 +1,10 @@
-/* v0.8.58: Teachers' room (staff only). Three parts:
+/* v0.8.58: Teachers' room (staff only). Three parts (v0.8.73: a fourth, Test papers: see the section below):
      Chat          one group chat for teachers and admins: reply, attach a file, edit or delete your own; head teachers and admins pin and remove.
      Teachers' guide   shared files and links to teach from, in folders. Head teachers and admins make folders; a locked folder takes their files only.
      Head teachers (admins only)   tick the teachers who moderate the room.
    The chat checks for new messages every 8 seconds while it is on screen and redraws only the message list, so a half-typed message is never lost.
    Loaded after learning.js (uses tag, mvToday, viewFile, apiForm, DO) and index.html (api, t, esc, $, render, tabs, flash, ui). */
-const SR = {tab: "chat", sig: null, reply: null, folder: "", q: "", older: null, timer: null, data: null};
+const SR = {paper: null, tab: "chat", sig: null, reply: null, folder: "", q: "", older: null, timer: null, data: null};
 const SR_ACCEPT = ".pdf,.jpg,.jpeg,.png,.docx,.pptx,.xlsx,.mp3,.m4a,.mp4";
 
 // times come from the server in UTC ('YYYY-MM-DD HH:MM:SS'); people read Maldives time
@@ -153,6 +153,105 @@ DO.srNewFolder = async () => { const v = await srFolderForm(); if (!v) return fa
 DO.srEditFolder = async d => { const f = (SR.folders || []).find(x => x.id === +d.id); const v = await srFolderForm(f); if (!v) return false; await api(`/staff/folders/${d.id}`, "PATCH", v); flash(t("saved"), true); };
 DO.srDelFolder = async d => { if (!await ui.confirm(t("sr_del_folder_q"), {danger: true, okText: t("delete"), details: [d.name || ""]})) return false; await api(`/staff/folders/${d.id}`, "DELETE"); SR.folder = ""; };
 
+// ---------- v0.8.73: test papers (the teacher who uploaded it, head teachers and admins only) ----------
+const TP = {status: "", teacher: "", q: ""};
+const TP_ACCEPT = ".pdf,.docx,.jpg,.jpeg,.png";
+const TP_TAG = {submitted: "warn", changes: "bad", approved: "ok"};
+const tpStatus = p => tag(t(p.status_text), TP_TAG[p.status] || "");
+const tpBatch = p => p.batch_code ? `${esc(p.course_name || "")} ${esc(p.batch_code)}`.trim() : "";
+async function tpBatchChoices() {
+  const bl = await api("/batches").catch(() => []);
+  return [["", t("No batch")], ...bl.filter(b => b.status !== "closed").map(b => [String(b.id), `${b.course_name || ""} ${b.code || ""}`.trim()])];
+}
+async function srPapers() {
+  if (SR.paper) return tpDetail(SR.paper);
+  const qs = new URLSearchParams(Object.entries({status: TP.status, teacher_id: TP.teacher, q: TP.q}).filter(([, v]) => v)).toString();
+  const j = await api("/staff/papers" + (qs ? "?" + qs : ""));
+  mount(() => {
+    const f = $("#tp_f"); if (f) f.onsubmit = e => { e.preventDefault(); TP.q = val("tp_q"); TP.teacher = $("#tp_t") ? val("tp_t") : ""; render(); };
+    const st = $("#tp_s"); if (st) st.onchange = () => { TP.status = st.value; render(); };
+  });
+  const n = j.counts, all = n.submitted + n.changes + n.approved;
+  const sopts = [["", `${t("All")} (${all})`], ["submitted", `${t("To review")} (${n.submitted})`], ["changes", `${t("Needs changes")} (${n.changes})`], ["approved", `${t("Approved")} (${n.approved})`]];
+  const filt = `<form id="tp_f" class="row"><label>${esc(t("status"))}<select id="tp_s">${sopts.map(([k, l]) => `<option value="${k}" ${TP.status === k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`
+    + (j.can_review ? `<label>${esc(t("Teacher"))}<select id="tp_t"><option value="">${esc(t("All teachers"))}</option>${j.teachers.map(x => `<option value="${x.id}" ${String(x.id) === TP.teacher ? "selected" : ""}>${esc(x.full_name)}</option>`).join("")}</select></label>` : "")
+    + `<label>${esc(t("search"))}<input id="tp_q" value="${esc(TP.q)}" placeholder="${esc(t("Title"))}"></label><button class="btn alt">${esc(t("Show"))}</button></form>`;
+  const row = p => `<div class="cl"><div><b>${esc(p.title)}</b> ${tpStatus(p)} ${p.version > 1 ? tag(t("Version {n}").replace("{n}", p.version)) : ""}`
+    + `<br><span class="hint">${j.can_review ? esc(p.teacher_name || t("Removed person")) + " · " : ""}${tpBatch(p) ? tpBatch(p) + " · " : ""}${p.test_date ? esc(t("Test on {d}").replace("{d}", p.test_date)) + " · " : ""}${srTime(p.updated_at || p.created_at)}${p.comments ? " · " + esc(t("{n} comments").replace("{n}", p.comments)) : ""}</span></div>`
+    + `<button type="button" class="btn sm${p.status === "submitted" && j.can_review && !p.mine ? "" : " alt"}" data-do="tpOpen" data-id="${p.id}">${esc(t(p.status === "submitted" && j.can_review && !p.mine ? "Review" : "open"))}</button></div>`;
+  const who = j.can_review ? t("tp_hint_review") : t("tp_hint_teacher");
+  return `<div class="panel"><p class="hint">${esc(who)}${j.no_head ? " " + esc(t("tp_no_head")) : ""}</p><p><button type="button" class="btn" data-do="tpAdd">${esc(t("Upload a test paper"))}</button></p>${filt}</div>`
+    + `<div class="panel">${j.papers.map(row).join("") || `<p>${esc(t(all ? "No papers match these filters." : "No test papers yet."))}</p>`}</div>`;
+}
+async function tpDetail(id) {
+  let p;
+  try { p = await api("/staff/papers/" + id); } catch (x) { SR.paper = null; return `<div class="panel"><p class="msg err">${esc(x.message)}</p><p><button type="button" class="btn alt" data-do="tpBack">${esc(t("back"))}</button></p></div>`; }
+  SR.cur = p;
+  mount(() => {
+    const f = $("#tp_c"); if (!f) return;
+    f.onsubmit = e => e.preventDefault();
+    f.querySelectorAll("button[data-dec]").forEach(b => b.onclick = async () => {
+      const dec = b.dataset.dec, body = val("tp_ct");
+      if (dec === "changes" && !body) { showErr(f, t("Write what needs to change")); $("#tp_ct").focus(); return; }
+      if (!dec && !body) { showErr(f, t("Write a comment")); $("#tp_ct").focus(); return; }
+      busy(b, true);
+      try { await api(`/staff/papers/${id}/comments`, "POST", {body, decision: dec || ""}); flash(t(dec === "approved" ? "Approved" : dec === "changes" ? "Changes asked" : "Comment sent"), true); render(); }
+      catch (x) { showErr(f, x.message); } finally { busy(b, false); }
+    });
+  });
+  const dec = {approved: ["Approved", "ok"], changes: ["Needs changes", "bad"]};
+  const cm = x => `<li class="srm${x.mine ? " sr-me" : ""}"><div class="srh"><b>${esc(x.author || t("Removed person"))}</b>${x.author_role === "admin" ? " " + tag(t("sr_admin")) : x.author_head ? " " + tag(t("sr_head"), "ok") : ""} <span class="hint">${srTime(x.created_at)} · ${esc(t("Version {n}").replace("{n}", x.version || 1))}</span>${x.decision ? " " + tag(t(dec[x.decision][0]), dec[x.decision][1]) : ""}</div>${x.body ? `<div class="srb" dir="auto">${srLinks(x.body)}</div>` : ""}</li>`;
+  const ver = (v, k) => `<div class="cl"><div><b>${esc(t("Version {n}").replace("{n}", v.version))}</b>${k === 0 ? " " + tag(t("Latest"), "ok") : ""}<br><span class="hint"><bdi>${esc(v.file_name || "")}</bdi> · ${esc(v.uploaded_by_name || "")} · ${srTime(v.created_at)}</span>${v.note ? `<br><span dir="auto">${esc(v.note)}</span>` : ""}</div>`
+    + `<button type="button" class="btn sm${k === 0 ? "" : " alt"}" data-do="tpFile" data-id="${v.id}" data-name="${esc(v.file_name || "paper")}">${esc(t("open"))}</button></div>`;
+  const facts = [p.mine ? "" : `${esc(t("Teacher"))}: <b>${esc(p.teacher_name || t("Removed person"))}</b>`, tpBatch(p) ? `${esc(t("Batch"))}: ${tpBatch(p)}` : "", p.test_date ? esc(t("Test on {d}").replace("{d}", p.test_date)) : "",
+    p.reviewed_by_name ? esc(t("Last reviewed by {n}").replace("{n}", p.reviewed_by_name)) + " · " + srTime(p.reviewed_at) : ""].filter(Boolean).join(" · ");
+  const acts = [p.can_upload ? `<button type="button" class="btn${p.status === "changes" ? "" : " alt"}" data-do="tpVersion">${esc(t("Upload corrected version"))}</button>` : "",
+    p.can_edit ? `<button type="button" class="btn alt" data-do="tpEdit">${esc(t("edit"))}</button>` : "",
+    p.can_delete ? `<button type="button" class="btn danger" data-do="tpDel">${esc(t("delete"))}</button>` : ""].join("");
+  const box = `<form id="tp_c" class="srf"><label for="tp_ct">${esc(t(p.can_decide ? "Your review" : "Comment"))}</label><textarea id="tp_ct" rows="3" maxlength="4000" dir="auto" placeholder="${esc(t(p.can_decide ? "tp_review_ph" : "tp_reply_ph"))}"></textarea>`
+    + `<div class="rowflex">${p.can_decide ? `<button type="button" class="btn" data-dec="approved">${esc(t("Approve"))}</button><button type="button" class="btn danger" data-dec="changes">${esc(t("Needs changes"))}</button>` : ""}<button type="button" class="btn alt" data-dec="">${esc(t(p.can_decide ? "Comment only" : "Send comment"))}</button></div>`
+    + (p.mine && !p.can_decide && p.status !== "approved" ? `<p class="hint m0">${esc(t("tp_own_hint"))}</p>` : "") + `</form>`;
+  return `<p><button type="button" class="btn sm alt" data-do="tpBack">← ${esc(t("All test papers"))}</button></p>`
+    + `<div class="panel"><h2>${esc(p.title)} ${tpStatus(p)}</h2><p class="hint">${facts}</p>${p.notes ? `<p dir="auto">${esc(p.notes)}</p>` : ""}${acts ? `<div class="rowflex">${acts}</div>` : ""}</div>`
+    + `<div class="panel"><h3>${esc(t("Versions"))}</h3>${p.versions.map(ver).join("")}</div>`
+    + `<div class="panel"><h3>${esc(t("Review and comments"))}</h3>${p.comments.length ? `<ul class="srl tpl">${p.comments.map(cm).join("")}</ul>` : `<p class="hint">${esc(t("No comments yet."))}</p>`}${box}</div>`;
+}
+DO.tpOpen = d => { SR.paper = +d.id; };
+DO.tpBack = () => { SR.paper = null; };
+DO.tpFile = async d => { await viewFile(`/staff/papers/${SR.paper}/files/${d.id}`, d.name); return false; };
+DO.tpAdd = async () => {
+  const v = await ui.form(t("Upload a test paper"), [
+    {id: "title", label: t("Title"), required: true, maxlength: 160, placeholder: t("tp_title_ph")},
+    {id: "batch_id", label: t("Batch (optional)"), type: "select", options: await tpBatchChoices()},
+    {id: "test_date", label: t("Test date (optional)"), type: "date"},
+    {id: "notes", label: t("Notes for the head teacher (optional)"), type: "textarea", rows: 3},
+    {id: "file", label: t("The paper (PDF, Word or photo)"), type: "file", accept: TP_ACCEPT, required: true}], {okText: t("Upload")});
+  if (!v) return false;
+  const fd = new FormData(); ["title", "batch_id", "test_date", "notes"].forEach(k => fd.append(k, v[k] || "")); fd.append("file", v.file);
+  const r = await apiForm("/staff/papers", fd); flash(t("Sent for review"), true); SR.paper = r.id;
+};
+DO.tpVersion = async () => {
+  const v = await ui.form(t("Upload corrected version"), [{id: "file", label: t("The corrected paper"), type: "file", accept: TP_ACCEPT, required: true},
+    {id: "note", label: t("What did you change? (optional)"), type: "textarea", rows: 3}], {okText: t("Upload")});
+  if (!v) return false;
+  const fd = new FormData(); fd.append("file", v.file); fd.append("note", v.note || "");
+  await apiForm(`/staff/papers/${SR.paper}/versions`, fd); flash(t("Sent for review"), true);
+};
+DO.tpEdit = async () => {
+  const p = SR.cur; if (!p) return false;
+  const v = await ui.form(t("edit"), [{id: "title", label: t("Title"), required: true, maxlength: 160, value: p.title},
+    {id: "batch_id", label: t("Batch (optional)"), type: "select", options: await tpBatchChoices(), value: p.batch_id ? String(p.batch_id) : ""},
+    {id: "test_date", label: t("Test date (optional)"), type: "date", value: p.test_date || ""},
+    {id: "notes", label: t("Notes for the head teacher (optional)"), type: "textarea", rows: 3, value: p.notes || ""}], {okText: t("save")});
+  if (!v) return false;
+  await api(`/staff/papers/${p.id}`, "PATCH", {title: v.title, batch_id: v.batch_id || null, test_date: v.test_date || null, notes: v.notes}); flash(t("saved"), true);
+};
+DO.tpDel = async () => {
+  const p = SR.cur; if (!p) return false;
+  if (!await ui.confirm(t("tp_del_q"), {danger: true, okText: t("delete"), details: [p.title]})) return false;
+  await api(`/staff/papers/${p.id}`, "DELETE"); SR.paper = null; flash(t("deleted"), true);
+};
+
 // ---------- head teachers (admins) ----------
 async function srHeads(room) {
   const rows = room.teachers.map(x => `<div class="cl"><div><b>${esc(x.full_name)}</b> ${x.is_head ? tag(t("sr_head"), "ok") : ""}</div>
@@ -166,12 +265,13 @@ DO.srHead = async d => {
 
 views.staff_room = async () => {
   const room = await api("/staff/room"), adm = room.me.is_admin;
-  const items = [["chat", t("sr_chat")], ["guide", t("sr_guide")], ...(adm ? [["heads", t("sr_heads")]] : [])];
+  if (S.srPaper) { SR.tab = "papers"; SR.paper = S.srPaper; S.srPaper = null; }   // v0.8.73: a notification opens that paper
+  const items = [["chat", t("sr_chat")], ["guide", t("sr_guide")], ["papers", t("Test papers")], ...(adm ? [["heads", t("sr_heads")]] : [])];
   if (!items.some(i => i[0] === SR.tab)) SR.tab = "chat";
   if (SR.tab !== "chat") SR.older = null;
   const heads = room.members.filter(m => m.is_head).map(m => esc(m.full_name)).join(", ");
   const top = `<h1>${t("staff_room")}</h1><p class="hint">${t("sr_intro")} ${heads ? t("sr_head_is").replace("{n}", heads) : adm ? t("sr_no_head") : ""}${room.me.is_head ? " " + tag(t("sr_you_head"), "ok") : ""}</p>`
-    + tabs({id: "sr", items, current: SR.tab, label: t("staff_room"), onSelect: k => { SR.tab = k; SR.older = null; }});
-  const body = SR.tab === "guide" ? await srGuide() : SR.tab === "heads" ? await srHeads(room) : await srChat();
+    + tabs({id: "sr", items, current: SR.tab, label: t("staff_room"), onSelect: k => { SR.tab = k; SR.older = null; SR.paper = null; }});
+  const body = SR.tab === "guide" ? await srGuide() : SR.tab === "papers" ? await srPapers() : SR.tab === "heads" ? await srHeads(room) : await srChat();
   return top + body;
 };

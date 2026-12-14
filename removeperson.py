@@ -58,6 +58,9 @@ PLAN = {
     ("office_threads", "created_by"): NULL, ("office_members", "added_by"): NULL, ("office_messages", "user_id"): NULL, ("office_messages", "deleted_by"): NULL,
     ("office_docs", "uploaded_by"): NULL, ("office_docs", "deleted_by"): NULL, ("office_tasks", "assigned_to"): NULL, ("office_tasks", "decided_by"): NULL,
     ("office_task_events", "user_id"): NULL,
+    # v0.8.73 test papers: a removed teacher's papers move to the admin who removes them (the academy keeps its exam papers); the head
+    # teacher's comments and reviews stay without the name
+    ("test_papers", "teacher_id"): OWNER, ("test_papers", "reviewed_by"): NULL, ("test_paper_files", "uploaded_by"): NULL, ("test_paper_comments", "user_id"): NULL,
 }
 # columns without a database reference that still hold the person's id
 EXTRA_DELETE = (("login_events", "user_id"),)

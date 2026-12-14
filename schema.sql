@@ -648,6 +648,43 @@ CREATE TABLE IF NOT EXISTS staff_files (
   updated_at TEXT,
   updated_by INTEGER REFERENCES users(id)
 );
+-- v0.8.73: Teachers' room -> Test papers (testpapers.py). Seen only by the teacher who uploaded it, the head teachers and the admins.
+CREATE TABLE IF NOT EXISTS test_papers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  teacher_id INTEGER NOT NULL REFERENCES users(id),   -- who uploaded it (the owner)
+  title TEXT NOT NULL,
+  batch_id INTEGER,                    -- optional; no reference, so deleting a batch never blocks on a paper
+  test_date TEXT,
+  notes TEXT,
+  status TEXT NOT NULL DEFAULT 'submitted' CHECK (status IN ('submitted','changes','approved')),
+  version INTEGER NOT NULL DEFAULT 1,  -- the latest version number
+  reviewed_by INTEGER REFERENCES users(id),
+  reviewed_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_test_papers_teacher ON test_papers(teacher_id);
+CREATE TABLE IF NOT EXISTS test_paper_files (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  paper_id INTEGER NOT NULL REFERENCES test_papers(id),
+  version INTEGER NOT NULL,
+  file TEXT NOT NULL,
+  file_name TEXT,
+  note TEXT,
+  uploaded_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_test_paper_files_paper ON test_paper_files(paper_id);
+CREATE TABLE IF NOT EXISTS test_paper_comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  paper_id INTEGER NOT NULL REFERENCES test_papers(id),
+  user_id INTEGER REFERENCES users(id),   -- empty when the writer was removed from the portal
+  body TEXT,
+  decision TEXT CHECK (decision IS NULL OR decision IN ('approved','changes')),
+  version INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_test_paper_comments_paper ON test_paper_comments(paper_id);
 
 -- v0.8.60: Interest list (interest.py). People who want to join a batch, noted before they apply or are enrolled. A reference only.
 CREATE TABLE IF NOT EXISTS interest_list (
