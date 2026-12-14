@@ -23,6 +23,7 @@ REFS = (
     ("receipts", "Expense receipt", "expenses", "receipt_file", "COALESCE(receipt_name, receipt_file)", "created_at"),
     ("learning", "Teachers' guide file", "staff_files", "file", "title", "created_at"),
     ("learning", "Teachers' room attachment", "staff_messages", "file", "COALESCE(file_name, file)", "created_at"),
+    ("learning", "Test paper", "test_paper_files", "file", "COALESCE(file_name, file)", "created_at"),   # v0.8.73
     ("learning", "Notice board file", "post_files", "file", "COALESCE(file_name, file)", "created_at"),
     ("learning", "Office document", "office_docs", "file", "doc_no || ' ' || title", "created_at"),   # v0.8.70 (deleted documents have no file)
 )

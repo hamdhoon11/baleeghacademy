@@ -79,6 +79,9 @@ def register(app, c):
     def send(stored, shown):
         return common.file_headers(store.send("learning", stored, shown or stored, as_attachment=True), shown or stored, attachment=True)
 
+    import testpapers   # v0.8.73: Test papers use the same file checks and the same private area
+    testpapers.register(app, c, save, rm, send)
+
     # ---------- room ----------
     @app.get("/api/staff/room")
     @ROOM

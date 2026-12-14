@@ -54,6 +54,7 @@
     if (tab === "assignments" && id) extra.aid = id;
     if (tab === "people" && id) extra.eu = id;   // v0.8.35: password help request: open that person
     if (tab === "posts" && id) extra.post = id;   // v0.8.63: the Notice board opens at that post
+    if (tab === "staff_room" && id) S.srPaper = id;   // v0.8.73: staff_room:<paper id> opens that test paper
     if (tab === "office" && raw) S.ofl = raw;      // v0.8.70: office:c12 = conversation 12, office:t5 = task 5
     if (tab === "fees" && id) { S.fxhl = id; if (S.user.role === "admin") S.fxt = "slips"; }
     if (tab === "classroom" && id) {
