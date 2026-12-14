@@ -154,7 +154,7 @@ class S32(unittest.TestCase):
             "expense-categories": i["exp_cat"], "expenses": i["expense"], "families": i["family"], "invoices": i["invoice"], "materials": i["material"], "notifications": 1, "payments": i["payment"],
             "recordings": i["recording"], "slips": i["slip"], "student-information": W["s1"][0], "submissions": i["submission"], "substitutions": 1, "teacher-information": W["t1"][0],
             "tutorial-submissions": i["tut_sub"], "tutorials": i["tutorial"], "users": W["s1"][0], "student-history": W["s1"][0], "members": W["s1"][0], "students": W["s1"][0], "recurring-expenses": 1, "revenue-types": 1, "accounts": W["s1"][0],
-            "messages": 1, "folders": 1, "files": 1, "interest": 1, "posts": 1, "comments": 1, "docs": 1, "threads": 1, "tasks": 1, "papers": 1})   # v0.8.70: Office   # v0.8.58: Teachers' room (an id that does not exist: refusals come first, allowed calls 404)
+            "messages": 1, "folders": 1, "files": 1, "interest": 1, "posts": 1, "comments": 1, "docs": 1, "threads": 1, "tasks": 1, "papers": 1, "notes": 1})   # v0.8.70: Office   # v0.8.58: Teachers' room (an id that does not exist: refusals come first, allowed calls 404)
         cls.P = {"none": {}, "admin": W["A"], "lim": W["H_lim"], "t1": W["H_t1"], "t2": W["H_t2"], "t3": W["H_t3"], "s1": W["H_s1"], "s2": W["H_s2"], "sw": W["H_sw"]}
         cls.ROLE = {"admin": "admin", "lim": "admin", "t1": "teacher", "t2": "teacher", "t3": "teacher", "s1": "student", "s2": "student", "sw": "student"}
 
