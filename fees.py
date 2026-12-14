@@ -1171,21 +1171,37 @@ def register(app, c):
     @auth("admin", perm="fees")
     def fee_grid():
         """v0.8.53: batch by batch, each student's fee for each month: paid / part paid / slip sent / unpaid / overdue / waived.
-        ?end=YYYY-MM (default this month) &months=1..12 (default 6) &batch_id= &q= (student name). Void invoices are left out."""
+        ?end=YYYY-MM (default: this month, or the latest month with an invoice if that is later) &months=1..24 or "all" (default 6; "all" = every
+        month from the first to the last batch invoice) &batch_id= &q= (student name). Void invoices are left out. `available` lists every month
+        that has a batch invoice (for the Fee month filter)."""
         r = grid_data(request.args)
         return err(r) if isinstance(r, str) else jsonify(r)
 
     def grid_data(a):
         """The grid as a dict, or an error message (str)."""
-        end = a.get("end") or month_of(today())
-        if not PERIOD.match(end): return "Month must look like 2026-03"
-        try: n = max(1, min(12, int(a.get("months") or 6)))
-        except ValueError: return "months must be a number"
-        y, mo = int(end[:4]), int(end[5:7])
-        months = [f"{(y * 12 + mo - 1 - k) // 12:04d}-{(y * 12 + mo - 1 - k) % 12 + 1:02d}" for k in range(n - 1, -1, -1)]
-        w, args = [f"i.period IN ({','.join('?' * n)})", "i.batch_id IS NOT NULL", "i.status<>'void'", "i.kind<>'registration'"], list(months)
-        if a.get("batch_id", "").isdigit(): w.append("i.batch_id=?"); args.append(int(a["batch_id"]))
-        if a.get("q"): w.append("LOWER(COALESCE(u.full_name,'')) LIKE ?"); args.append("%" + a["q"].strip().lower()[:60] + "%")
+        # v0.8.72: which months have batch invoices at all (same batch / name filter). Invoices made ahead (January's fees made in December)
+        # are included, so the grid can reach them.
+        fw, fargs = ["i.batch_id IS NOT NULL", "i.status<>'void'", "i.kind<>'registration'", "i.period IS NOT NULL"], []
+        if a.get("batch_id", "").isdigit(): fw.append("i.batch_id=?"); fargs.append(int(a["batch_id"]))
+        if a.get("q"): fw.append("LOWER(COALESCE(u.full_name,'')) LIKE ?"); fargs.append("%" + a["q"].strip().lower()[:60] + "%")
+        available = sorted(r["period"] for r in rows("SELECT DISTINCT i.period FROM invoices i LEFT JOIN users u ON u.id=i.student_id WHERE "
+                                                   + " AND ".join(fw), fargs) if PERIOD.match(r["period"] or ""))
+        idx = lambda m: int(m[:4]) * 12 + int(m[5:7]) - 1
+        mon = lambda k: f"{k // 12:04d}-{k % 12 + 1:02d}"
+        if (a.get("months") or "") == "all":
+            if a.get("end") and not PERIOD.match(a["end"]): return "Month must look like 2026-03"
+            hi = idx(a["end"]) if a.get("end") else idx(max(available[-1], month_of(today()))) if available else idx(month_of(today()))
+            lo = idx(available[0]) if available and idx(available[0]) <= hi else hi
+            lo = max(lo, hi - 59)   # at most five years in one view
+            months = [mon(k) for k in range(lo, hi + 1)]
+        else:
+            end = a.get("end") or max([month_of(today())] + available[-1:])
+            if not PERIOD.match(end): return "Month must look like 2026-03"
+            try: n = max(1, min(24, int(a.get("months") or 6)))
+            except ValueError: return "months must be a number"
+            months = [mon(k) for k in range(idx(end) - n + 1, idx(end) + 1)]
+        n = len(months)
+        w, args = [f"i.period IN ({','.join('?' * n)})"] + fw, list(months) + fargs
         rs = rows("SELECT i.id, i.period, i.status, i.due_date, i.amount_due_mvr-i.waived_mvr AS due, i.paid_mvr AS paid, i.amount_due_mvr-i.waived_mvr-i.paid_mvr AS balance, "
                   "i.batch_id, b.code AS batch_code, c.name AS course_name, u.id AS student_id, u.full_name, s.student_code, "
                   "(SELECT MAX(p.paid_on) FROM payments p WHERE p.invoice_id=i.id AND p.reversed_at IS NULL) AS paid_on "
@@ -1227,7 +1243,7 @@ def register(app, c):
                 cells = [p["cells"][m] for p in b["students"] if m in p["cells"]]
                 b["counts"][m] = {"paid": sum(1 for x in cells if x["status"] in ("paid", "waived")), "not_paid": sum(1 for x in cells if x["status"] in ("unpaid", "overdue", "partial", "slip"))}
             batches.append(b)
-        return {"months": months, "batches": batches}
+        return {"months": months, "batches": batches, "available": available}
 
     @app.put("/api/fees/notes")
     @auth("admin", perm="fees")
@@ -1336,7 +1352,10 @@ def register(app, c):
                                     ("Due (MVR)", tot_due), ("Collected (MVR)", tot_col), ("Still to pay (MVR)", sum(b["months"][m]["outstanding"] for b in j["batches"] for m in months))]))
         for b in j["batches"]:
             people = [(p["name"], p["student_code"], {lab(m): c for m, c in p["cells"].items()}) for p in b["students"]]
-            blocks.append(("grid", b["name"], [lab(m) for m in months], people, {lab(m): v for m, v in b["months"].items()}))
+            parts = [months[k:k + 12] for k in range(0, len(months), 12)]   # v0.8.72: "all months" can be long; 12 months per table fit the page
+            for ms in parts:
+                title = b["name"] if len(parts) == 1 else f"{b['name']} · {lab(ms[0])} to {lab(ms[-1])}"
+                blocks.append(("grid", title, [lab(m) for m in ms], people, {lab(m): b["months"][m] for m in ms}))
         if not j["batches"]: blocks.append(("note", "No fees for these months."))
         a_ = request.args
         sub = f"{lab(months[0])} to {lab(months[-1])}" if len(months) > 1 else lab(months[0])

@@ -260,6 +260,9 @@ DO.fxRemNext = async d => {
   return DO.fxRem({k: x.key, kind: x.kind, to: x.links.student ? "student" : Object.keys(x.links)[0]});
 };
 DO.fxRemMsg = async d => { const x = fxRemFind(d); if (x) await ui.show(x.name, `<p style="white-space:pre-wrap">${esc(x.message)}</p>`); return false; };
+// v0.8.72: the grid's query. span "all" (the default) = every month that has a batch invoice, months made ahead included.
+const fxGridQ = f => new URLSearchParams(Object.entries({end: f.period, months: f.period ? 1 : (f.span || "all"), batch_id: f.batch === "none" ? "" : f.batch, q: f.q}).filter(([, v]) => v)).toString();
+const fxSpan = () => { const v = $("#fxrf_s") ? val("fxrf_s") : String((S.fxRec || {}).span || "all"); return v === "all" ? "all" : +v || "all"; };
 // v0.8.53: the fee status grid (fxRecPick: a month not in the form's list widens the filters first, then picks it). Each cell = one student's fee for one month, coloured AND labelled (never colour alone).
 const FXG = {paid: ["g-paid", "✓", "Paid"], waived: ["g-waived", "–", "Waived"], slip: ["g-slip", "◷", "Slip sent"], partial: ["g-part", "½", "Part paid"],
   unpaid: ["g-unpaid", "○", "Not paid"], overdue: ["g-over", "!", "Overdue"]};
@@ -274,10 +277,10 @@ function fxGrid(g) {
     return `<td class="c">${pay ? `<button type="button" class="gc ${cls}" data-do="fxRecPick" data-id="${x.id}" title="${esc(tip)}" aria-label="${esc(tip)}">${inner}</button>` : `<span class="gc ${cls}" title="${esc(tip)}" aria-label="${esc(tip)}">${inner}</span>`}</td>`;
   };
   return legend + g.batches.map(b => {
-    const cur = b.months[g.months[g.months.length - 1]];
+    const sm = g.months.includes(fxMonth()) ? fxMonth() : g.months[g.months.length - 1], cur = b.months[sm];   // v0.8.72: this month when it is shown, not a month billed ahead
     const owing = b.students.filter(p => Object.values(p.cells).some(x => x.balance > 0)).length, late = b.students.filter(p => p.months_late).length;
     return `<details class="sub" ${g.batches.length === 1 ? "open" : ""}><summary><b>${esc(b.name)}</b> <span class="hint">· ${b.students.length} ${esc(t(b.students.length === 1 ? "student" : "students"))}`
-      + ` · ${esc(fxMon(g.months[g.months.length - 1]))}: ${esc(t("Collected"))} ${mvr(cur.collected.toLocaleString("en"))} / ${mvr(cur.due.toLocaleString("en"))}${owing ? ` · ${owing} ${esc(t("still owe"))}` : ""}${late ? ` · <span class="bad">${late} ${esc(t("late"))}</span>` : ""}</span></summary>`
+      + ` · ${esc(fxMon(sm))}: ${esc(t("Collected"))} ${mvr(cur.collected.toLocaleString("en"))} / ${mvr(cur.due.toLocaleString("en"))}${owing ? ` · ${owing} ${esc(t("still owe"))}` : ""}${late ? ` · <span class="bad">${late} ${esc(t("late"))}</span>` : ""}</span></summary>`
       + `<div class="scrollx"><table class="fg nostack"><thead><tr><th>${esc(t("Student"))}</th>${g.months.map(m => `<th class="c">${esc(fxMon(m))}</th>`).join("")}</tr></thead><tbody>`
       + b.students.map(p => `<tr><th scope="row">${esc(p.name)}${p.student_code ? `<br><span class="hint">${esc(p.student_code)}</span>` : ""}${fxLate(p)}`
         + `<br><button type="button" class="linkbtn hint" data-do="fxNote" data-s="${p.student_id}" data-b="${b.batch_id}" data-n="${esc(p.name)}" data-v="${esc(p.note || "")}" title="${esc(p.note_by ? t("Comment by {n}").replace("{n}", p.note_by) + " · " + String(p.note_at || "").slice(0, 10) : t("Add a comment"))}">${p.note ? "✎ " + esc(p.note) : "+ " + esc(t("Comment"))}</button></th>${g.months.map(m => cell(p.cells[m], m)).join("")}</tr>`).join("")
@@ -293,14 +296,14 @@ DO.fxNote = async d => {
   await api("/fees/notes", "PUT", {student_id: +d.s, batch_id: +d.b, note: v}); flash(t("saved"), true);
 };
 DO.fxGridXlsx = async () => {   // v0.8.64: the grid as Excel, one sheet per batch (the registry's payment history sheets)
-  const f = S.fxRec || {}, q = new URLSearchParams(Object.entries({end: f.period, months: f.period ? 1 : (f.span || 3), batch_id: f.batch === "none" ? "" : f.batch, q: f.q}).filter(([, v]) => v)).toString();
+  const f = S.fxRec || {}, q = fxGridQ(f);
   await fetchFile("/fees/status-grid.xlsx" + (q ? "?" + q : ""), {name: "payment-history.xlsx"}); return false;
 };
 DO.fxRecPick = d => {
   if (!$(`#fxp_i option[value="${+d.id}"]`)) { S.fxRecPick = +d.id; S.fxRec = {...(S.fxRec || {}), period: "", q: ""}; return; }
   S.fxRecPick = +d.id; const fi = $("#fxp_i"); if (fi) { fi.value = d.id; const x = (S.fxRecInv || []).find(i => i.id === +d.id); if (x && $("#fxp_a")) $("#fxp_a").value = x.balance; $("#fxp_h").scrollIntoView({behavior: "smooth", block: "start"}); $("#fxp_a") && $("#fxp_a").focus({preventScroll: true}); } return false; };
 DO.fxGridPdf = async () => {   // v0.8.54: the grid as shown (same batch, months and name)
-  const f = S.fxRec || {}, q = new URLSearchParams(Object.entries({end: f.period, months: f.period ? 1 : (f.span || 3), batch_id: f.batch === "none" ? "" : f.batch, q: f.q}).filter(([, v]) => v)).toString();
+  const f = S.fxRec || {}, q = fxGridQ(f);
   await fetchFile("/fees/status-grid.pdf" + (q ? "?" + q : ""), {name: "fee-status.pdf"}); return false;
 };
 // v0.8.67: money received now for other fee months (months with no invoice yet too), and moving a payment to the month it was for
@@ -354,7 +357,7 @@ DO.fxMove = async d => {
   const r = await api(`/payments/${d.id}/move`, "POST", v);
   flash(t("Moved from {a} to {b}").replace("{a}", fxMon(r.from_month)).replace("{b}", fxMon(r.to_month)), true);
 };
-DO.fxRecClear = () => { S.fxRec = {batch: "", q: "", period: "", span: (S.fxRec || {}).span || (window.innerWidth < 600 ? 3 : 6)}; };
+DO.fxRecClear = () => { S.fxRec = {batch: "", q: "", period: "", span: (S.fxRec || {}).span || "all"}; };
 DO.fxEmail = async d => { await api(`/invoices/${d.id}/reminders/email`, "POST", {}); flash(t("fx_email_sent"), true); };
 DO.fxPrCsv = async () => { const q = fxPrQuery(); await download("/fees/payment-report.csv?" + q, `payments-${fxPrName()}.csv`); return false; };
 DO.fxPrXlsx = async () => { const q = fxPrQuery(); await download("/fees/payment-report.xlsx?" + q, `payments-${fxPrName()}.xlsx`); return false; };
@@ -455,9 +458,9 @@ const FX = {
   },
   // v0.8.52: open fees batch by batch (tap a month to fill the form), and payments that say which month they paid for
   async record() {
-    const f = S.fxRec = S.fxRec || {batch: "", q: "", period: "", span: window.innerWidth < 600 ? 3 : 6};   // v0.8.53: fewer months on a phone
+    const f = S.fxRec = S.fxRec || {batch: "", q: "", period: "", span: "all"};   // v0.8.72: all months with invoices by default
     const qs = new URLSearchParams(Object.entries({batch_id: f.batch, period: f.period, q: f.q}).filter(([, v]) => v)).toString();
-    const gq = new URLSearchParams(Object.entries({end: f.period, months: f.period ? 1 : (f.span || 3), batch_id: f.batch === "none" ? "" : f.batch, q: f.q}).filter(([, v]) => v)).toString();
+    const gq = fxGridQ(f);
     const pm = S.fxPm = S.fxPm || {sid: ""};
     const [inv, pays, bl, grid, studs, pmd] = await Promise.all([api("/invoices?status=open"), api("/payments" + (qs ? "?" + qs : "")), api("/batches").catch(() => []),
       f.batch === "none" ? {months: [], batches: []} : api("/fees/status-grid?" + gq).catch(() => ({months: [], batches: []})),
@@ -470,8 +473,8 @@ const FX = {
       const fi = $("#fxp_i"); if (fi && S.fxRecPick && shown.some(i => i.id === S.fxRecPick)) { fi.value = S.fxRecPick; const x = inv.find(i => i.id === S.fxRecPick); if (x && $("#fxp_a")) $("#fxp_a").value = x.balance; }
       document.querySelectorAll(".fg").forEach(tb => { const box = tb.parentElement; box.scrollLeft = box.scrollWidth; });   // the latest month in view
       document.querySelectorAll("details.sub").forEach(d => d.addEventListener("toggle", () => d.querySelectorAll(".fg").forEach(tb => { tb.parentElement.scrollLeft = tb.parentElement.scrollWidth; })));
-      const rf = $("#fxrf"); if (rf) rf.onsubmit = e => { e.preventDefault(); S.fxRec = {batch: val("fxrf_b"), period: val("fxrf_m"), q: val("fxrf_q"), span: $("#fxrf_s") ? +val("fxrf_s") : (S.fxRec.span || 3)}; render(); };
-      const rd = () => ({batch: val("fxrf_b"), period: val("fxrf_m"), q: val("fxrf_q"), span: $("#fxrf_s") ? +val("fxrf_s") : (S.fxRec.span || 3)});
+      const rf = $("#fxrf"); if (rf) rf.onsubmit = e => { e.preventDefault(); S.fxRec = {batch: val("fxrf_b"), period: val("fxrf_m"), q: val("fxrf_q"), span: fxSpan()}; render(); };
+      const rd = () => ({batch: val("fxrf_b"), period: val("fxrf_m"), q: val("fxrf_q"), span: fxSpan()});
       for (const id of ["fxrf_b", "fxrf_m", "fxrf_s"]) { const el = $("#" + id); if (el) el.onchange = () => { S.fxRec = rd(); render(); }; }
       if (fi) fi.onchange = () => { const x = inv.find(i => i.id === +fi.value); if (x && $("#fxp_a")) $("#fxp_a").value = x.balance; };
       fxPmWire(pmd);
@@ -480,10 +483,10 @@ const FX = {
     const batches = [...new Map(inv.filter(i => i.batch_id).map(i => [String(i.batch_id), `${i.course_name || ""} ${i.batch_code || ""}`.trim()])).entries()];
     for (const b of bl || []) if (!batches.some(([k]) => k === String(b.id))) batches.push([String(b.id), `${b.course_name || ""} ${b.code || ""}`.trim()]);
     batches.sort((a, b) => a[1].localeCompare(b[1]));
-    const months = [...new Set(inv.map(i => i.period).concat(pays.map(p => p.period)))].filter(Boolean).sort().reverse();
+    const months = [...new Set(inv.map(i => i.period).concat(pays.map(p => p.period), grid.available || []))].filter(Boolean).sort().reverse();   // v0.8.72: every month with an invoice
     const filt = `<form id="fxrf" class="row"><label>${esc(t("Batch"))}<select id="fxrf_b"><option value="">${esc(t("All batches"))}</option>${batches.map(([k, n]) => `<option value="${esc(k)}" ${f.batch === k ? "selected" : ""}>${esc(n)}</option>`).join("")}<option value="none" ${f.batch === "none" ? "selected" : ""}>${esc(t("No batch (other invoices)"))}</option></select></label>`
       + `<label>${esc(t("Fee month"))}<select id="fxrf_m"><option value="">${esc(t("All months"))}</option>${months.map(m => `<option value="${esc(m)}" ${f.period === m ? "selected" : ""}>${esc(fxMon(m))}</option>`).join("")}</select></label>`
-      + (f.period ? "" : `<label>${esc(t("Show"))}<select id="fxrf_s">${[3, 6, 12].map(n => `<option value="${n}" ${(f.span || 3) === n ? "selected" : ""}>${esc(t("Last {n} months").replace("{n}", n))}</option>`).join("")}</select></label>`)
+      + (f.period ? "" : `<label>${esc(t("Show"))}<select id="fxrf_s"><option value="all" ${(f.span || "all") === "all" ? "selected" : ""}>${esc(t("All months with invoices"))}</option>${[3, 6, 12].map(n => `<option value="${n}" ${f.span === n ? "selected" : ""}>${esc(t("Last {n} months").replace("{n}", n))}</option>`).join("")}</select></label>`)
       + `<label>${esc(t("Student"))}<input id="fxrf_q" value="${esc(f.q)}" placeholder="${esc(t("Name"))}"></label><button class="btn alt">${esc(t("Show"))}</button>${f.batch || f.period || f.q ? `<button type="button" class="btn" data-do="fxRecClear">${esc(t("Clear"))}</button>` : ""}</form>`;
     // open fees grouped by batch, then by student; each month is a button that fills the form
     const groups = new Map();
