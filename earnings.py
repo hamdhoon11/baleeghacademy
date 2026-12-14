@@ -271,6 +271,9 @@ def register(app, c, today):
         if not r: return err("Payment not found", 404)
         if r["voided_at"]: return err("Already voided", 409)
         if not why: return err("Give a reason")
+        t_ = one("SELECT full_name FROM users WHERE id=?", (r["teacher_id"],)) if r.get("teacher_id") else None
+        held = c.removal_gate("teacher_payment_void", "teacher_payment", pid, f"{t_['full_name'] if t_ else ''} · {r.get('paid_on') or ''} · MVR {r['amount_mvr']}", r["amount_mvr"])   # v0.8.77
+        if held: return held
         db().execute("UPDATE teacher_payments SET voided_at=?, voided_by=?, void_reason=? WHERE id=?", (now_s(), g.user["id"], why[:300], pid))
         if r.get("expense_id"):   # v0.8.51: the matching salary expense goes too
             db().execute("DELETE FROM expenses WHERE id=?", (r["expense_id"],))

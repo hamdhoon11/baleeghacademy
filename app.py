@@ -1483,6 +1483,7 @@ def create_app(config=None):
     import registry; registry.register(app, ns, lambda: (app.config["NOW"]() if app.config.get("NOW") else dt.datetime.now(MVT)).date())   # v0.8.64: the Excel registry (imports, income statement, registry workbook)
     import auditview
     auditview.register(app, ns)   # Session 21: activity log viewer (the old /api/audit route lives there now)
+    import removals; removals.register(app, ns)   # v0.8.77: deletions and voids trail; money removals by limited admins wait for a full admin
 
     # ---------- errors: the API always answers in JSON ----------
     # Without this, Flask answers 404 / 405 / 413 / 500 with an HTML page and the browser fails with "Unexpected token < ... is not valid JSON".
