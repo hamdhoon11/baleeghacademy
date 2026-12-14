@@ -322,10 +322,12 @@ const OF_EXT = {".pdf": ["PDF", "#c0392b"], ".jpg": ["IMG", "#1f7a4d"], ".jpeg":
 const ofExt = n => OF_EXT[(String(n || "").match(/\.[^.]+$/) || [""])[0].toLowerCase()] || ["FILE", "#4a6468"];
 async function ofPeople() { if (!OF.people) OF.people = (await api("/office/people")).people; return OF.people; }
 
+// v0.8.80: the name a document is saved under always ends in its file type (DOC-2026-0003 Bank slip.pdf)
+const ofDocName = d => d.doc_no + " " + d.title + ((String(d.file_name || "").match(/\.[^.]+$/) || [""])[0].toLowerCase());
 // a document: one card, used in chats and in task history
 function ofDoc(d) {
   if (!d) return "";
-  const [lbl, col] = ofExt(d.file_name), nm = esc(d.doc_no + " " + d.title);
+  const [lbl, col] = ofExt(d.file_name), nm = esc(ofDocName(d));
   if (d.deleted_at) return `<div class="wdoc gone"><span class="wext" style="background:#8a9a9c">${lbl}</span><span class="wdt"><b dir="auto">${esc(d.title)}</b><small>${esc(d.doc_no)} · ${esc(t("deleted"))}</small></span></div>`;
   return `<div class="wdoc"><button type="button" class="wdocmain" data-do="ofDocView" data-id="${d.id}" data-name="${nm}" aria-label="${esc(t("View"))}: ${esc(d.title)}">`
     + `<span class="wext" style="background:${col}">${lbl}</span><span class="wdt"><b dir="auto">${esc(d.title)}</b><small><bdi>${esc(d.doc_no)}</bdi>${d.size_bytes ? " · " + ofSize(d.size_bytes) : ""}</small></span></button>`
@@ -421,8 +423,8 @@ function ofMsgMenu(id) {
   if (th.can_post) items.push({label: t("Reply"), run: () => ofSetReply(m.id)});
   if (m.body) items.push({label: t("Copy"), run: async () => { try { await navigator.clipboard.writeText(m.body); ofToast(t("Copied"), true); } catch (_) { ofToast(t("Could not copy")); } }});
   if (m.doc && !m.doc.deleted_at) {
-    items.push({label: t("View document"), run: () => viewFile(`/office/docs/${m.doc.id}/file`, m.doc.doc_no + " " + m.doc.title)});
-    items.push({label: t("download"), run: () => download(`/office/docs/${m.doc.id}/file?download=1`, m.doc.doc_no + " " + m.doc.title)});
+    items.push({label: t("View document"), run: () => viewFile(`/office/docs/${m.doc.id}/file`, ofDocName(m.doc))});
+    items.push({label: t("download"), run: () => download(`/office/docs/${m.doc.id}/file?download=1`, ofDocName(m.doc))});
   }
   if (m.can_edit) items.push({label: t("edit"), run: () => ofEditMsg(m)});
   if (m.can_delete) items.push({label: t("delete"), danger: true, run: () => ofDelMsg(m)});
@@ -704,9 +706,9 @@ async function ofFiles() {
   mount(() => { const f = $("#off_f"); if (f) f.onsubmit = e => { e.preventDefault(); OF.fq = val("off_q"); OF.ffrom = val("off_from"); OF.fto = val("off_to"); const dl = $("#off_del"); OF.fdel = !!(dl && dl.checked); render(); }; });
   const row = x => `<tr><td data-label="${esc(t("No."))}"><bdi class="ofno">${esc(x.doc_no)}</bdi></td><td data-label="${esc(t("Name"))}"><b dir="auto">${esc(x.title)}</b>${x.deleted_at ? " " + tag(t("deleted")) : ""}<br><span class="hint"><bdi>${esc(x.file_name)}</bdi> · ${ofSize(x.size_bytes)}</span></td>`
     + `<td data-label="${esc(t("Where"))}" dir="auto">${esc(x.where)}</td><td data-label="${esc(t("Sent by"))}">${esc(x.uploader || "")}<br><span class="hint">${ofTime(x.created_at)}</span></td><td data-label="${esc(t("Opened"))}">${x.opens}</td>`
-    + `<td><div class="rowflex">${x.deleted_at ? "" : `<button type="button" class="btn sm" data-do="ofDocView" data-id="${x.id}" data-name="${esc(x.doc_no + " " + x.title)}">${esc(t("View"))}</button><button type="button" class="btn sm alt" data-do="ofDocGet" data-id="${x.id}" data-name="${esc(x.doc_no + " " + x.title)}">${esc(t("download"))}</button>`}`
+    + `<td><div class="rowflex">${x.deleted_at ? "" : `<button type="button" class="btn sm" data-do="ofDocView" data-id="${x.id}" data-name="${esc(ofDocName(x))}">${esc(t("View"))}</button><button type="button" class="btn sm alt" data-do="ofDocGet" data-id="${x.id}" data-name="${esc(ofDocName(x))}">${esc(t("download"))}</button>`}`
     + `<button type="button" class="btn sm alt" data-do="ofDocInfo" data-id="${x.id}">${esc(t("Details"))}</button>${x.can_rename ? `<button type="button" class="btn sm alt" data-do="ofDocRename" data-id="${x.id}" data-title="${esc(x.title)}">${esc(t("Rename"))}</button>` : ""}`
-    + `${x.can_delete ? `<button type="button" class="btn sm danger" data-do="ofDocDel" data-id="${x.id}" data-name="${esc(x.doc_no + " " + x.title)}">${esc(t("delete"))}</button>` : ""}</div></td></tr>`;
+    + `${x.can_delete ? `<button type="button" class="btn sm danger" data-do="ofDocDel" data-id="${x.id}" data-name="${esc(ofDocName(x))}">${esc(t("delete"))}</button>` : ""}</div></td></tr>`;
   return `<div class="panel"><p class="hint">${esc(t(S.user.role === "admin" ? "Every document sent in an Office chat or on a task is kept here with its number and name. Every admin can see this list; each view and download is recorded." : "Documents from your Office chats and tasks."))}</p>
     ${OF.fthread ? `<p class="rowflex m0">${tag(t("Only this chat") + ": " + (OF.fthreadName || ""))} <button type="button" class="btn sm alt" data-do="ofFAll">${esc(t("Show all documents"))}</button></p>` : ""}
     <form id="off_f" class="rowflex"><label>${esc(t("search"))}<input id="off_q" value="${esc(OF.fq)}" placeholder="${esc(t("Number, name or file name"))}"></label><label>${esc(t("From"))}<input id="off_from" type="date" value="${esc(OF.ffrom)}"></label><label>${esc(t("To"))}<input id="off_to" type="date" value="${esc(OF.fto)}"></label>

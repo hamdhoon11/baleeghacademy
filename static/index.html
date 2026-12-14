@@ -416,13 +416,25 @@ async function readError(r) {
 }
 const PREVIEW_TYPE = /^(application\/pdf|image\/(png|jpe?g|gif|webp))$/;
 // v0.8.34: the server sends filename="ascii fallback" plus filename*=UTF-8''full%20name for Arabic and Dhivehi names; prefer the full one.
+// v0.8.80: a name given by the page (fallback) always keeps a file type at the end. Before, a page label such as "DOC-2026-0003 Bank slip"
+// was saved with no ".pdf": Chrome on a computer adds it by itself, but iPhones and some Android phones do not, and the saved file was then
+// refused as "unsupported" when uploaded again (a fee payment slip). The type comes from the server's name, else from the Content-Type.
+const FILE_EXT = /\.(pdf|jpe?g|png|gif|webp|heic|docx?|xlsx?|pptx?|csv|txt|mp3|m4a|wav|mp4|mov|zip)$/i;
+const TYPE_EXT = {"application/pdf": ".pdf", "image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp", "image/heic": ".heic",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx", "text/csv": ".csv", "text/plain": ".txt", "audio/mpeg": ".mp3",
+  "audio/mp4": ".m4a", "audio/x-m4a": ".m4a", "video/mp4": ".mp4", "application/zip": ".zip"};
 function nameFromHeader(r, fallback) {
   const h = r.headers.get("Content-Disposition") || "";
+  let server = null;
   const star = /filename\*=UTF-8''([^;]+)/i.exec(h);
-  if (star) { try { return decodeURIComponent(star[1].trim()); } catch (_) {} }
-  if (fallback) return fallback;
-  const m = /filename="?([^";]+)"?/i.exec(h);
-  return (m && m[1]) || "file";
+  if (star) { try { server = decodeURIComponent(star[1].trim()); } catch (_) {} }
+  if (!server) { const m = /filename="?([^";]+)"?/i.exec(h); server = m && m[1]; }
+  if (star && server) return server;   // the full name (Arabic, Dhivehi) from the server, as before
+  if (!fallback) return server || "file";
+  if (FILE_EXT.test(fallback)) return fallback;
+  const ext = (server && (FILE_EXT.exec(server) || [])[0]) || TYPE_EXT[(r.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase()] || "";
+  return fallback.replace(/[.\s]+$/, "") + ext.toLowerCase();
 }
 function saveBlob(url, name) {
   const a = document.createElement("a");
@@ -529,9 +541,26 @@ function checkFile(input, maxMb, types) {
   if (!f.size) return t("file_empty");
   return "";
 }
+// v0.8.80: a file saved with no type at the end ("DOC-2026-0003 Bank slip", as iPhones saved Office downloads before this version) is
+// recognised from its first bytes (PDF, JPG, PNG) and given its type, so it can be uploaded again (a fee payment slip) instead of being
+// refused as "unsupported". Only these three are recognised; anything else is checked as before.
+async function sniffType(f) {
+  try {
+    const b = new Uint8Array(await f.slice(0, 8).arrayBuffer());
+    const kind = b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46 ? [".pdf", "application/pdf"]
+      : b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF ? [".jpg", "image/jpeg"]
+      : b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47 ? [".png", "image/png"] : null;
+    return kind ? new File([f], f.name.replace(/[.\s]+$/, "") + kind[0], {type: kind[1], lastModified: f.lastModified}) : null;
+  } catch (_) { return null; }
+}
 // Every file input in the portal is checked as soon as a file is picked. data-max overrides the limit; learning files (Office, audio, video) get the learning limit.
-document.addEventListener("change", e => {
+document.addEventListener("change", async e => {
   const el = e.target; if (!el.matches || !el.matches("input[type=file]")) return;
+  const f0 = el.files && el.files[0];
+  if (f0 && !FILE_EXT.test(f0.name)) {   // v0.8.80: give a file with no type its type, from its content
+    const fixed = await sniffType(f0);
+    if (fixed) { try { const dt = new DataTransfer(); dt.items.add(fixed); el.files = dt.files; el.dispatchEvent(new CustomEvent("filefixed", {bubbles: true})); } catch (_) {} }
+  }
   const lim = el.dataset.max ? +el.dataset.max : /\.(docx|pptx|xlsx|mp3|m4a|mp4)/.test(el.accept || "") ? learnMb() : /\.csv/.test(el.accept || "") ? 0 : upMb();
   const msg = checkFile(el, lim);
   const old = el.parentElement.querySelector(":scope > .fileerr"); if (old) old.remove();
