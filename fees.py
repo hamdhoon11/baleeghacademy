@@ -1183,7 +1183,7 @@ def register(app, c):
         # are included, so the grid can reach them.
         fw, fargs = ["i.batch_id IS NOT NULL", "i.status<>'void'", "i.kind<>'registration'", "i.period IS NOT NULL"], []
         if a.get("batch_id", "").isdigit(): fw.append("i.batch_id=?"); fargs.append(int(a["batch_id"]))
-        if a.get("q"): fw.append("LOWER(COALESCE(u.full_name,'')) LIKE ?"); fargs.append("%" + a["q"].strip().lower()[:60] + "%")
+        if a.get("q"): fw.append("LOWER(COALESCE(u.full_name, i.customer_name, '')) LIKE ?"); fargs.append("%" + a["q"].strip().lower()[:60] + "%")
         available = sorted(r["period"] for r in rows("SELECT DISTINCT i.period FROM invoices i LEFT JOIN users u ON u.id=i.student_id WHERE "
                                                    + " AND ".join(fw), fargs) if PERIOD.match(r["period"] or ""))
         idx = lambda m: int(m[:4]) * 12 + int(m[5:7]) - 1
@@ -1201,28 +1201,54 @@ def register(app, c):
             except ValueError: return "months must be a number"
             months = [mon(k) for k in range(idx(end) - n + 1, idx(end) + 1)]
         n = len(months)
-        w, args = [f"i.period IN ({','.join('?' * n)})"] + fw, list(months) + fargs
-        rs = rows("SELECT i.id, i.period, i.status, i.due_date, i.amount_due_mvr-i.waived_mvr AS due, i.paid_mvr AS paid, i.amount_due_mvr-i.waived_mvr-i.paid_mvr AS balance, "
-                  "i.batch_id, b.code AS batch_code, c.name AS course_name, u.id AS student_id, u.full_name, s.student_code, "
+        # v0.8.75: the registration fee as well as the monthly fees. Monthly fees (and hand-made invoices of the type Monthly fees) fill the
+        # month columns; after the months, each batch gets a Registration fee column. Other fee types (books...) are not on the grid; they
+        # stay in "Other invoices" under it. The `extras` list leaves room for more columns later.
+        bfilter = a.get("batch_id", "").isdigit()
+        w = [f"(i.period IN ({','.join('?' * n)}) OR i.kind='registration' OR rt.code='registration')", "i.status<>'void'"]
+        args = list(months)
+        if bfilter: w.append("i.batch_id=?"); args.append(int(a["batch_id"]))
+        else: w.append("i.batch_id IS NOT NULL")
+        if a.get("q"): w.append("LOWER(COALESCE(u.full_name, i.customer_name, '')) LIKE ?"); args.append("%" + a["q"].strip().lower()[:60] + "%")
+        rs = rows("SELECT i.id, i.period, i.kind, i.status, i.due_date, i.amount_due_mvr-i.waived_mvr AS due, i.paid_mvr AS paid, i.amount_due_mvr-i.waived_mvr-i.paid_mvr AS balance, "
+                  "i.batch_id, b.code AS batch_code, c.name AS course_name, u.id AS student_id, COALESCE(u.full_name, i.customer_name) AS full_name, s.student_code, "
+                  "rt.id AS rt_id, rt.code AS rt_code, rt.name AS rt_name, "
                   "(SELECT MAX(p.paid_on) FROM payments p WHERE p.invoice_id=i.id AND p.reversed_at IS NULL) AS paid_on "
-                  "FROM invoices i JOIN batches b ON b.id=i.batch_id JOIN courses c ON c.id=b.course_id LEFT JOIN users u ON u.id=i.student_id "
-                  "LEFT JOIN students s ON s.user_id=i.student_id WHERE " + " AND ".join(w) + " ORDER BY c.name, b.code, u.full_name, i.period", args)
+                  "FROM invoices i LEFT JOIN batches b ON b.id=i.batch_id LEFT JOIN courses c ON c.id=b.course_id LEFT JOIN users u ON u.id=i.student_id "
+                  "LEFT JOIN students s ON s.user_id=i.student_id" + RT_JOIN + " WHERE " + " AND ".join(w)
+                  + " ORDER BY c.name, b.code, full_name, i.period, i.id", args)
         t = today().isoformat()
-        out = {}
-        for r in rs:
+        mset = set(months)
+        def col(r):
+            code = r["rt_code"] or r["kind"]
+            if r["kind"] == "registration" or code == "registration": return "reg", "Registration fee"
+            if r["kind"] == "monthly" or code == "monthly": return (r["period"], None) if r["period"] in mset else (None, None)
+            return None, None   # other fee types are not on the grid
+        keyed = [(r, *col(r)) for r in rs]
+        # a registration fee shows when the student is already in that batch's grid, or it is still to pay, or it fell due in the months shown
+        seen = {(r["batch_id"], r["student_id"] or r["full_name"]) for r, k, _ in keyed if k and k != "reg"}
+        keep = lambda r, k: k and (k != "reg" or (r["batch_id"], r["student_id"] or r["full_name"]) in seen or r["balance"] > 0 or (r["due_date"] or "")[:7] in mset)
+        out, order = {}, ["paid", "waived", "slip", "partial", "unpaid", "overdue"]
+        for r, k, label in keyed:
+            if not keep(r, k): continue
             st = ("waived" if r["status"] == "waived" else "paid" if r["balance"] <= 0 else "slip" if r["status"] == "slip_submitted"
                   else "partial" if r["paid"] > 0 else "overdue" if r["due_date"] < t else "unpaid")
-            b = out.setdefault(r["batch_id"], {"batch_id": r["batch_id"], "name": f"{r['course_name']} {r['batch_code']}", "students": {},
-                                               "months": {m: {"due": 0, "collected": 0, "outstanding": 0} for m in months}})
-            p = b["students"].setdefault(r["student_id"], {"student_id": r["student_id"], "name": r["full_name"] or "", "student_code": r["student_code"], "cells": {}})
-            cell = p["cells"].get(r["period"])
-            if cell:   # two invoices for one month (rare): add them up, keep the worse state
-                order = ["paid", "waived", "slip", "partial", "unpaid", "overdue"]
-                cell.update(due=cell["due"] + r["due"], paid=cell["paid"] + r["paid"], balance=cell["balance"] + max(r["balance"], 0),
-                            status=max(cell["status"], st, key=order.index), id=cell["id"] if cell["balance"] > 0 else r["id"])
+            bid = r["batch_id"]
+            b = out.setdefault(bid, {"batch_id": bid, "name": f"{r['course_name']} {r['batch_code']}", "students": {},
+                                     "months": {m: {"due": 0, "collected": 0, "outstanding": 0} for m in months}, "extras": []})
+            if label and k not in b["months"]:
+                b["extras"].append({"key": k, "label": label}); b["months"][k] = {"due": 0, "collected": 0, "outstanding": 0}
+            p = b["students"].setdefault(r["student_id"] or "c:" + (r["full_name"] or ""), {"student_id": r["student_id"], "name": r["full_name"] or "", "student_code": r["student_code"], "cells": {}})
+            cell = p["cells"].get(k)
+            if cell:   # two invoices in one column (rare): add them up, keep the worse state
+                cell.update(due=cell["due"] + r["due"], paid=cell["paid"] + r["paid"], balance=cell["balance"] + max(r["balance"], 0), n=cell.get("n", 1) + 1,
+                            status=max(cell["status"], st, key=order.index), id=cell["id"] if cell["balance"] > 0 else r["id"],
+                            paid_on=max(filter(None, [cell["paid_on"], r["paid_on"]]), default=None))
             else:
-                p["cells"][r["period"]] = {"id": r["id"], "status": st, "due": r["due"], "paid": r["paid"], "balance": max(r["balance"], 0), "due_date": r["due_date"], "paid_on": r["paid_on"]}
-            mm = b["months"][r["period"]]; mm["due"] += r["due"]; mm["collected"] += r["paid"]; mm["outstanding"] += max(r["balance"], 0)
+                p["cells"][k] = {"id": r["id"], "status": st, "due": r["due"], "paid": r["paid"], "balance": max(r["balance"], 0), "due_date": r["due_date"], "paid_on": r["paid_on"]}
+            mm = b["months"][k]; mm["due"] += r["due"]; mm["collected"] += r["paid"]; mm["outstanding"] += max(r["balance"], 0)
+        for b in out.values():   # Registration first, then the other types by name
+            b["extras"].sort(key=lambda e: (e["key"] != "reg", e["label"].lower()))
         # v0.8.64: the registry's payment-history extras: how many months each student is behind (all their overdue fees in that batch, not
         # only the months shown), the office's comment, and paid / not paid counts per month
         late = {(r["student_id"], r["batch_id"]): r for r in rows(
@@ -1239,7 +1265,7 @@ def register(app, c):
                 p["months_late"], p["owed_late"], p["late_since"] = (lt["n"], int(lt["owed"]), lt["since"]) if lt else (0, 0, None)
                 p["note"], p["note_at"], p["note_by"] = (nt["note"], nt["updated_at"], nt["by_name"]) if nt else (None, None, None)
             b["counts"] = {}
-            for m in months:
+            for m in months + [e["key"] for e in b["extras"]]:
                 cells = [p["cells"][m] for p in b["students"] if m in p["cells"]]
                 b["counts"][m] = {"paid": sum(1 for x in cells if x["status"] in ("paid", "waived")), "not_paid": sum(1 for x in cells if x["status"] in ("unpaid", "overdue", "partial", "slip"))}
             batches.append(b)
@@ -1286,29 +1312,31 @@ def register(app, c):
             used.add(name)
             ws = wb.create_sheet(name)
             ws["A1"] = X.csv_safe(b["name"].upper()); ws["A1"].font = Font(bold=True, size=13)
-            head = ["Student ID", "Name"] + [lab(m) for m in g_["months"]] + ["Months late", "Comments"]
+            cols = g_["months"] + [e["key"] for e in b.get("extras", [])]   # v0.8.75: then the Registration fee
+            name_of = {e["key"]: e["label"] for e in b.get("extras", [])}
+            head = ["Student ID", "Name"] + [name_of.get(m) or lab(m) for m in cols] + ["Months late", "Comments"]
             for j, h in enumerate(head, 1):
                 c_ = ws.cell(row=2, column=j, value=h); c_.font = Font(bold=True, color="FFFFFF"); c_.fill = PatternFill("solid", fgColor=X.HEAD_FILL)
             r = 3
             for p in b["students"]:
                 ws.cell(row=r, column=1, value=p["student_code"] or "").number_format = "@"
                 ws.cell(row=r, column=2, value=X.csv_safe(p["name"]))
-                for j, m in enumerate(g_["months"], 3):
+                for j, m in enumerate(cols, 3):
                     x = p["cells"].get(m)
                     if not x: continue
                     c_ = ws.cell(row=r, column=j, value=GRID_WORDS[x["status"]]); c_.fill = PatternFill("solid", fgColor=GRID_FILLS[x["status"]])
                     c_.alignment = Alignment(horizontal="center")
-                ws.cell(row=r, column=len(g_["months"]) + 3, value=p.get("months_late") or "")
-                ws.cell(row=r, column=len(g_["months"]) + 4, value=X.csv_safe(p.get("note") or ""))
+                ws.cell(row=r, column=len(cols) + 3, value=p.get("months_late") or "")
+                ws.cell(row=r, column=len(cols) + 4, value=X.csv_safe(p.get("note") or ""))
                 r += 1
             ws.cell(row=r, column=1, value="Total Number of Students").font = Font(bold=True); ws.cell(row=r, column=3, value=len(b["students"])); r += 1
             for label, src, key in (("Total Paid", "counts", "paid"), ("Total Not Paid", "counts", "not_paid"), ("Collected (MVR)", "months", "collected"), ("Still to pay (MVR)", "months", "outstanding")):
                 ws.cell(row=r, column=2, value=label).font = Font(bold=True)
-                for j, m in enumerate(g_["months"], 3): ws.cell(row=r, column=j, value=b[src][m][key])
+                for j, m in enumerate(cols, 3): ws.cell(row=r, column=j, value=b[src][m][key])
                 r += 1
             ws.column_dimensions["A"].width, ws.column_dimensions["B"].width = 15, 28
-            for j in range(3, len(g_["months"]) + 3): ws.column_dimensions[L(j)].width = 10
-            ws.column_dimensions[L(len(g_["months"]) + 3)].width = 11; ws.column_dimensions[L(len(g_["months"]) + 4)].width = 34
+            for j, m in enumerate(cols, 3): ws.column_dimensions[L(j)].width = 10 if m in g_["months"] else 16
+            ws.column_dimensions[L(len(cols) + 3)].width = 11; ws.column_dimensions[L(len(cols) + 4)].width = 34
             ws.freeze_panes = "C3"
 
     @app.get("/api/fees/status-grid.xlsx")
@@ -1346,16 +1374,23 @@ def register(app, c):
         lab = app.extensions["feedue"]["month_label"]
         months = j["months"]
         blocks = [("note", R.grid_legend())]
-        tot_due = sum(b["months"][m]["due"] for b in j["batches"] for m in months)
-        tot_col = sum(b["months"][m]["collected"] for b in j["batches"] for m in months)
+        # v0.8.75: the months, then the Registration fee column (each batch's `extras`)
+        allc = lambda b: months + [e["key"] for e in b["extras"]]
+        tot = lambda k: sum(b["months"][c_][k] for b in j["batches"] for c_ in allc(b))
         blocks.insert(0, ("stats", [("Batches", len(j["batches"])), ("Students", sum(len(b["students"]) for b in j["batches"])),
-                                    ("Due (MVR)", tot_due), ("Collected (MVR)", tot_col), ("Still to pay (MVR)", sum(b["months"][m]["outstanding"] for b in j["batches"] for m in months))]))
+                                    ("Due (MVR)", tot("due")), ("Collected (MVR)", tot("collected")), ("Still to pay (MVR)", tot("outstanding"))]))
         for b in j["batches"]:
-            people = [(p["name"], p["student_code"], {lab(m): c for m, c in p["cells"].items()}) for p in b["students"]]
+            name_of = {e["key"]: e["label"] for e in b["extras"]}
+            cl = lambda k: name_of.get(k) or lab(k)
+            people = [(p["name"], p["student_code"], {cl(k): c for k, c in p["cells"].items()}) for p in b["students"]]
             parts = [months[k:k + 12] for k in range(0, len(months), 12)]   # v0.8.72: "all months" can be long; 12 months per table fit the page
-            for ms in parts:
-                title = b["name"] if len(parts) == 1 else f"{b['name']} · {lab(ms[0])} to {lab(ms[-1])}"
-                blocks.append(("grid", title, [lab(m) for m in ms], people, {lab(m): b["months"][m] for m in ms}))
+            ex = [e["key"] for e in b["extras"]]
+            if ex and len(parts[-1]) + len(ex) > 14: parts.append([])        # no room left: the registration fee gets a table of its own
+            for i_, ms in enumerate(parts):
+                cs = ms + (ex if i_ == len(parts) - 1 else [])
+                if not cs: continue
+                title = b["name"] if len(parts) == 1 else f"{b['name']} · " + (f"{lab(ms[0])} to {lab(ms[-1])}" if ms else "registration fee")
+                blocks.append(("grid", title, [cl(k) for k in cs], people, {cl(k): b["months"][k] for k in cs}))
         if not j["batches"]: blocks.append(("note", "No fees for these months."))
         a_ = request.args
         sub = f"{lab(months[0])} to {lab(months[-1])}" if len(months) > 1 else lab(months[0])
