@@ -269,23 +269,26 @@ const FXG = {paid: ["g-paid", "✓", "Paid"], waived: ["g-waived", "–", "Waive
 function fxGrid(g) {
   if (!g.batches.length) return `<p>${esc(t("No fees for these months."))}</p>`;
   const legend = `<p class="hint m0">${Object.values(FXG).map(([c, i, l]) => `<span class="gc ${c}" aria-hidden="true">${i}</span> ${esc(t(l))}`).join(" &nbsp; ")}</p><p class="hint">${esc(t("Tap a red or yellow month to fill in the payment form below."))}</p>`;
+  let colName = m => fxMon(m);   // v0.8.75: a month, or the Registration fee column (set per batch below)
   const cell = (x, m) => {
-    if (!x) return `<td class="c"><span class="gc g-none" title="${esc(t("No fee this month"))}">·</span></td>`;
+    if (!x) return `<td class="c"><span class="gc g-none" title="${esc(t(/^\d{4}-\d{2}$/.test(m) ? "No fee this month" : "No fee of this type"))}">·</span></td>`;
     const [cls, ic, lab] = FXG[x.status], pay = ["unpaid", "overdue", "partial"].includes(x.status);
-    const tip = `${fxMon(m)} · ${t(lab)} · MVR ${x.due}` + (x.paid ? ` · ${t("Paid")} ${x.paid}` : "") + (x.paid_on ? ` (${x.paid_on})` : "") + (x.balance ? ` · ${t("to pay")} ${x.balance}` : "");
+    const tip = `${colName(m)}${x.n > 1 ? ` (${x.n})` : ""} · ${t(lab)} · MVR ${x.due}` + (x.paid ? ` · ${t("Paid")} ${x.paid}` : "") + (x.paid_on ? ` (${x.paid_on})` : "") + (x.balance ? ` · ${t("to pay")} ${x.balance}` : "");
     const inner = `<span aria-hidden="true">${ic}</span> ${pay ? x.balance.toLocaleString("en") : x.status === "paid" ? x.paid.toLocaleString("en") : ""}`;
     return `<td class="c">${pay ? `<button type="button" class="gc ${cls}" data-do="fxRecPick" data-id="${x.id}" title="${esc(tip)}" aria-label="${esc(tip)}">${inner}</button>` : `<span class="gc ${cls}" title="${esc(tip)}" aria-label="${esc(tip)}">${inner}</span>`}</td>`;
   };
   return legend + g.batches.map(b => {
     const sm = g.months.includes(fxMonth()) ? fxMonth() : g.months[g.months.length - 1], cur = b.months[sm];   // v0.8.72: this month when it is shown, not a month billed ahead
     const owing = b.students.filter(p => Object.values(p.cells).some(x => x.balance > 0)).length, late = b.students.filter(p => p.months_late).length;
+    const ex = b.extras || [], cols = g.months.concat(ex.map(e => e.key)), nm = Object.fromEntries(ex.map(e => [e.key, t(e.label)]));
+    colName = m => nm[m] || fxMon(m);
     return `<details class="sub" ${g.batches.length === 1 ? "open" : ""}><summary><b>${esc(b.name)}</b> <span class="hint">· ${b.students.length} ${esc(t(b.students.length === 1 ? "student" : "students"))}`
       + ` · ${esc(fxMon(sm))}: ${esc(t("Collected"))} ${mvr(cur.collected.toLocaleString("en"))} / ${mvr(cur.due.toLocaleString("en"))}${owing ? ` · ${owing} ${esc(t("still owe"))}` : ""}${late ? ` · <span class="bad">${late} ${esc(t("late"))}</span>` : ""}</span></summary>`
-      + `<div class="scrollx"><table class="fg nostack"><thead><tr><th>${esc(t("Student"))}</th>${g.months.map(m => `<th class="c">${esc(fxMon(m))}</th>`).join("")}</tr></thead><tbody>`
+      + `<div class="scrollx"><table class="fg nostack"><thead><tr><th>${esc(t("Student"))}</th>${cols.map(m => `<th class="c${nm[m] ? " gx" : ""}">${esc(colName(m))}</th>`).join("")}</tr></thead><tbody>`
       + b.students.map(p => `<tr><th scope="row">${esc(p.name)}${p.student_code ? `<br><span class="hint">${esc(p.student_code)}</span>` : ""}${fxLate(p)}`
-        + `<br><button type="button" class="linkbtn hint" data-do="fxNote" data-s="${p.student_id}" data-b="${b.batch_id}" data-n="${esc(p.name)}" data-v="${esc(p.note || "")}" title="${esc(p.note_by ? t("Comment by {n}").replace("{n}", p.note_by) + " · " + String(p.note_at || "").slice(0, 10) : t("Add a comment"))}">${p.note ? "✎ " + esc(p.note) : "+ " + esc(t("Comment"))}</button></th>${g.months.map(m => cell(p.cells[m], m)).join("")}</tr>`).join("")
-      + `</tbody><tfoot><tr><th>${esc(t("Paid / not paid"))}</th>${g.months.map(m => { const n = (b.counts || {})[m] || {paid: 0, not_paid: 0}; return `<td class="c">${n.paid} / <span class="${n.not_paid ? "bad" : ""}">${n.not_paid}</span></td>`; }).join("")}</tr><tr><th>${esc(t("Collected"))}</th>${g.months.map(m => `<td class="c">${b.months[m].collected.toLocaleString("en")}</td>`).join("")}</tr>`
-      + `<tr><th>${esc(t("To pay"))}</th>${g.months.map(m => `<td class="c${b.months[m].outstanding ? " bad" : ""}">${b.months[m].outstanding.toLocaleString("en")}</td>`).join("")}</tr></tfoot></table></div></details>`;
+        + (p.student_id ? `<br><button type="button" class="linkbtn hint" data-do="fxNote" data-s="${p.student_id}" data-b="${b.batch_id}" data-n="${esc(p.name)}" data-v="${esc(p.note || "")}" title="${esc(p.note_by ? t("Comment by {n}").replace("{n}", p.note_by) + " · " + String(p.note_at || "").slice(0, 10) : t("Add a comment"))}">${p.note ? "✎ " + esc(p.note) : "+ " + esc(t("Comment"))}</button>` : "") + `</th>${cols.map(m => cell(p.cells[m], m)).join("")}</tr>`).join("")
+      + `</tbody><tfoot><tr><th>${esc(t("Paid / not paid"))}</th>${cols.map(m => { const n = (b.counts || {})[m] || {paid: 0, not_paid: 0}; return `<td class="c">${n.paid} / <span class="${n.not_paid ? "bad" : ""}">${n.not_paid}</span></td>`; }).join("")}</tr><tr><th>${esc(t("Collected"))}</th>${cols.map(m => `<td class="c">${b.months[m].collected.toLocaleString("en")}</td>`).join("")}</tr>`
+      + `<tr><th>${esc(t("To pay"))}</th>${cols.map(m => `<td class="c${b.months[m].outstanding ? " bad" : ""}">${b.months[m].outstanding.toLocaleString("en")}</td>`).join("")}</tr></tfoot></table></div></details>`;
   }).join("");
 }
 // v0.8.64: how far behind a student is in this batch (all overdue months, not only those shown), like the registry's "Need reminder 2nd month"
