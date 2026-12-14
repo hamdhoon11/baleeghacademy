@@ -58,6 +58,9 @@ PLAN = {
     ("office_threads", "created_by"): NULL, ("office_members", "added_by"): NULL, ("office_messages", "user_id"): NULL, ("office_messages", "deleted_by"): NULL,
     ("office_docs", "uploaded_by"): NULL, ("office_docs", "deleted_by"): NULL, ("office_tasks", "assigned_to"): NULL, ("office_tasks", "decided_by"): NULL,
     ("office_task_events", "user_id"): NULL,
+    # v0.8.75 Office notes: their PRIVATE notes are deleted first (remove() below; nobody else may read them); their SHARED notes stay and
+    # move to the admin who removes them, so the team keeps them
+    ("office_notes", "created_by"): OWNER, ("office_notes", "updated_by"): NULL, ("office_notes", "done_by"): NULL, ("office_notes", "deleted_by"): NULL,
     # v0.8.73 test papers: a removed teacher's papers move to the admin who removes them (the academy keeps its exam papers); the head
     # teacher's comments and reviews stay without the name
     ("test_papers", "teacher_id"): OWNER, ("test_papers", "reviewed_by"): NULL, ("test_paper_files", "uploaded_by"): NULL, ("test_paper_comments", "user_id"): NULL,
@@ -71,7 +74,7 @@ LABELS = {"enrollments": "Enrolments", "attendance": "Attendance marks", "submis
           "notifications": "Notifications", "wa_log": "WhatsApp log entries", "password_help": "Password requests",
           "staff_messages": "Teachers' room messages", "post_reads": "Notice board posts marked as read", "post_comments": "Notice board comments", "substitutions": "Classes booked to cover as a substitute",
           "discounts": "Recurring discounts on their enrolments", "login_events": "Sign-in history",
-          "office_members": "Office conversations they were in", "office_reads": "Office read marks", "push_subs": "Phones with pop-up notifications on"}
+          "office_members": "Office conversations they were in", "office_notes": "Their private Office notes", "office_reads": "Office read marks", "push_subs": "Phones with pop-up notifications on"}
 FILES = (("submissions", "student_id", "file"), ("tutorial_submissions", "student_id", "file"), ("staff_messages", "user_id", "file"))
 
 
@@ -92,6 +95,9 @@ def plan(conn, uid):
         if n: deleted.append({"table": t, "label": LABELS.get(t, t), "rows": n})
     n = _n(conn, "SELECT COUNT(*) FROM discounts WHERE scope='enrollment' AND enrollment_id IN (SELECT id FROM enrollments WHERE student_id=?)", (uid,))
     if n: deleted.append({"table": "discounts", "label": LABELS["discounts"], "rows": n})
+    if _has(conn, "office_notes", "created_by"):   # v0.8.75
+        n = _n(conn, "SELECT COUNT(*) FROM office_notes WHERE created_by=? AND shared=0", (uid,))
+        if n: deleted.append({"table": "office_notes", "label": LABELS["office_notes"], "rows": n})
     for t, col in EXTRA_DELETE:
         if _has(conn, t, col):
             n = _n(conn, f"SELECT COUNT(*) FROM {t} WHERE {col}=?", (uid,))
@@ -142,6 +148,8 @@ def remove(conn, uid, actor_id):
     run(None, "UPDATE invoices SET enrollment_id=NULL WHERE enrollment_id IN (SELECT id FROM enrollments WHERE student_id=?)", (uid,))
     run("discounts", "DELETE FROM discounts WHERE scope='enrollment' AND enrollment_id IN (SELECT id FROM enrollments WHERE student_id=?)", (uid,))
     run(None, "UPDATE discounts SET enrollment_id=NULL WHERE enrollment_id IN (SELECT id FROM enrollments WHERE student_id=?)", (uid,))
+    if _has(conn, "office_notes", "created_by"):   # v0.8.75: private notes go before the rest move to the remover
+        run("office_notes", "DELETE FROM office_notes WHERE created_by=? AND shared=0", (uid,))
     for (t, col), act in PLAN.items():
         if not _has(conn, t, col): continue
         if act == DETACH and t != "invoices": run(None, f"UPDATE {t} SET {col}=NULL WHERE {col}=?", (uid,))

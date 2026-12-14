@@ -41,6 +41,7 @@ LABELS = {"users": "Teacher and student accounts", "students": "Student profiles
           "office_threads": "Office conversations", "office_members": "Office conversation members", "office_reads": "Office read marks",
           "office_messages": "Office messages", "office_docs": "Office documents", "office_tasks": "Office tasks", "office_task_events": "Office task history",
           "push_subs": "Phones with pop-up notifications on",   # v0.8.70
+          "office_notes": "Office notes",   # v0.8.75
           "test_papers": "Test papers", "test_paper_files": "Test paper files", "test_paper_comments": "Test paper comments"}   # v0.8.73
 
 

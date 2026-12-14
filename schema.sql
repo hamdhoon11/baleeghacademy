@@ -859,3 +859,25 @@ CREATE TABLE IF NOT EXISTS push_subs (
   last_ok_at TEXT,
   fails INTEGER NOT NULL DEFAULT 0
 );
+
+-- v0.8.75: Office -> Notes (office.py). Admins' notes: private (only the writer) or shared with every admin who has the Office.
+CREATE TABLE IF NOT EXISTS office_notes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT,
+  body TEXT,                              -- lines "[ ] ..." and "[x] ..." are a checklist, ticked on the card
+  shared INTEGER NOT NULL DEFAULT 0,      -- 0 = only the writer; 1 = every admin with the Office area can read and edit it
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','done')),
+  pinned INTEGER NOT NULL DEFAULT 0,      -- pinned by the writer (private) or for everyone (shared)
+  color TEXT NOT NULL DEFAULT 'plain',
+  due_date TEXT,                          -- YYYY-MM-DD; the daily reminder run notifies the writer on that day if still open
+  remind INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_by INTEGER REFERENCES users(id),
+  updated_at TEXT,
+  done_by INTEGER REFERENCES users(id),
+  done_at TEXT,
+  deleted_at TEXT,
+  deleted_by INTEGER REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_office_notes_owner ON office_notes(created_by, deleted_at);
