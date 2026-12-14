@@ -881,3 +881,17 @@ CREATE TABLE IF NOT EXISTS office_notes (
   deleted_by INTEGER REFERENCES users(id)
 );
 CREATE INDEX IF NOT EXISTS idx_office_notes_owner ON office_notes(created_by, deleted_at);
+
+-- v0.8.77: Office -> Updates (portalupdates.py). The list of changes itself is read from the CHANGES-v*.md files shipped with the portal.
+-- office_updates: one row per version this portal has run. first_seen_at = when it first went live here; notified_at = when the admins were told.
+CREATE TABLE IF NOT EXISTS office_updates (
+  version TEXT PRIMARY KEY,               -- "0.8.77"
+  first_seen_at TEXT NOT NULL,
+  notified_at TEXT
+);
+-- office_update_reads: the newest version each admin has looked at in Office -> Updates (drives the "New" marks and the badge).
+CREATE TABLE IF NOT EXISTS office_update_reads (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id),
+  seen_version TEXT NOT NULL,
+  seen_at TEXT NOT NULL
+);

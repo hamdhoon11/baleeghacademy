@@ -1565,5 +1565,18 @@
   "wrote a shared note": "wrote a shared note",
   "👥 All admins (shared)": "👥 All admins (shared)",
   "🔒 Only me": "🔒 Only me",
-  "🔒 Private notes are seen only by you. 👥 Shared notes are seen and edited by every admin, and changes to them are in the activity log. Start a line with [ ] to make a checklist.": "🔒 Private notes are seen only by you. 👥 Shared notes are seen and edited by every admin, and changes to them are in the activity log. Start a line with [ ] to make a checklist."
+  "🔒 Private notes are seen only by you. 👥 Shared notes are seen and edited by every admin, and changes to them are in the activity log. Start a line with [ ] to make a checklist.": "🔒 Private notes are seen only by you. 👥 Shared notes are seen and edited by every admin, and changes to them are in the activity log. Start a line with [ ] to make a checklist.",
+  "Updates": "Updates",
+  "Running now": "Running now",
+  "New": "New",
+  "Loading…": "Loading…",
+  "Technical details (for the developer)": "Technical details (for the developer)",
+  "Nothing more was written about this version.": "Nothing more was written about this version.",
+  "Every change made to the portal, newest first. When a new version goes live, every admin gets a notification and it is marked New here.": "Every change made to the portal, newest first. When a new version goes live, every admin gets a notification and it is marked New here.",
+  "1 new update since you last looked": "1 new update since you last looked",
+  "{n} new updates since you last looked": "{n} new updates since you last looked",
+  "Search updates, for example: chat": "Search updates, for example: chat",
+  "No update matches.": "No update matches.",
+  "No updates yet.": "No updates yet.",
+  "Office updates seen": "Office updates seen"
 }
