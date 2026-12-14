@@ -119,6 +119,13 @@ dialog.wsheet::backdrop{background:rgba(16,38,43,.45)}
 .wshb:hover,.wshb:focus-visible{background:var(--mist)}.wshb.dg{color:#b3261e}
 .wshb.wcancel{color:var(--ink2);text-align:center;margin-top:.2rem;border-top:1px solid var(--line);border-radius:0 0 10px 10px}
 .winfo{display:flex;gap:.6rem;align-items:center;padding:.35rem 0}
+/* v0.8.74: the Teachers' room chat (staffroom.js) uses the same styles */
+.srapp{grid-template-columns:1fr}
+.wpinbar:empty{display:none}
+.wpin{display:flex;align-items:center;gap:.6rem;width:100%;border:0;border-bottom:1px solid var(--line);background:#fff;padding:.4rem .8rem;text-align:start;font:inherit;color:inherit;cursor:pointer;flex:none}
+.wpini{font-size:1rem}.wpint{min-width:0;display:flex;flex-direction:column}.wpint b{font-size:.76rem;color:var(--lagoon)}
+.wpint span{font-size:.86rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink2)}
+.wm.pin .wb{box-shadow:inset 0 0 0 1.5px var(--sun)}
 @media (max-width:880px){
 .wapp{display:block;height:auto;border:0;box-shadow:none;border-radius:12px;background:#fff}
 .wside{border:0}.wnewd{display:none}
@@ -490,47 +497,57 @@ async function ofChatPane() {
 }
 DO.ofInfo = () => { ofInfo(); return false; };
 
-function ofWire(j) {
-  const box = ofBox(); if (!box) return;
-  // on a phone the chat fills the visible screen, and stays above the keyboard when it opens
-  const sec = document.querySelector(".wchat.open"), vv = window.visualViewport;
-  if (sec && vv && matchMedia("(max-width:880px)").matches) {
-    const fit = () => {
-      if (!document.body.contains(sec)) { vv.removeEventListener("resize", fit); vv.removeEventListener("scroll", fit); return; }
-      const stick = ofNearBottom(); sec.style.height = vv.height + "px"; sec.style.top = vv.offsetTop + "px"; if (stick) box.scrollTop = box.scrollHeight;
-    };
-    vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); fit();
-  }
-  const un = $("#of_unread");
-  if (un) un.scrollIntoView({block: "start"}); else box.scrollTop = box.scrollHeight;
-  box.addEventListener("scroll", () => { ofDownBtn(); if (box.scrollTop < 80) ofOlder(); if (ofNearBottom()) { OF.newCount = 0; ofDownBtn(); } }, {passive: true});
-  // long-press and swipe-to-reply on touch screens, right-click on a computer
-  let tm = null, sx = 0, sy = 0, el = null, dx = 0, fired = false;
+// v0.8.74: shared by the Office chat and the Teachers' room chat
+// on a phone a full-screen chat fills the visible screen, and stays above the keyboard when it opens
+function wFit(sec, box) {
+  const vv = window.visualViewport;
+  if (!sec || !vv || !matchMedia("(max-width:880px)").matches) return;
+  const near = () => box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  const fit = () => {
+    if (!document.body.contains(sec)) { vv.removeEventListener("resize", fit); vv.removeEventListener("scroll", fit); return; }
+    const stick = near(); sec.style.height = vv.height + "px"; sec.style.top = vv.offsetTop + "px"; if (stick) box.scrollTop = box.scrollHeight;
+  };
+  vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); fit();
+}
+// long-press (or right-click) opens a message's options; swipe right replies. Bubbles: li.wm[data-mid] > .wb
+function wGestures(box, menu, reply, canReply) {
+  let tm = null, sx = 0, el = null, dx = 0, fired = false, sy = 0;
   const reset = () => { clearTimeout(tm); tm = null; if (el) { el.style.transform = ""; el.classList.remove("sw"); } el = null; dx = 0; };
   box.addEventListener("touchstart", e => {
     const b = e.target.closest(".wm .wb"); if (!b || e.target.closest("a,button:not(.wmore)")) return;
     el = b; fired = false; sx = e.touches[0].clientX; sy = e.touches[0].clientY; dx = 0;
-    tm = setTimeout(() => { fired = true; if (navigator.vibrate) navigator.vibrate(15); const li = b.closest(".wm"); if (li) ofMsgMenu(+li.dataset.mid); reset(); }, 480);
+    tm = setTimeout(() => { fired = true; if (navigator.vibrate) navigator.vibrate(15); const li = b.closest(".wm"); if (li) menu(+li.dataset.mid); reset(); }, 480);
   }, {passive: true});
   box.addEventListener("touchmove", e => {
     if (!el) return; const x = e.touches[0].clientX - sx, y = e.touches[0].clientY - sy;
     if (Math.abs(y) > 12 && Math.abs(y) > Math.abs(x)) { reset(); return; }
     if (Math.abs(x) > 8) clearTimeout(tm);
     const rtl = document.dir === "rtl", d = rtl ? -x : x;
-    if (d > 0 && OF.data.thread.can_post) { dx = Math.min(d, 80); el.style.transform = `translateX(${rtl ? -dx : dx}px)`; el.classList.add("sw"); }
+    if (d > 0 && canReply()) { dx = Math.min(d, 80); el.style.transform = `translateX(${rtl ? -dx : dx}px)`; el.classList.add("sw"); }
   }, {passive: true});
   box.addEventListener("touchend", () => {
-    if (el && dx > 56) { const li = el.closest(".wm"); if (li) { if (navigator.vibrate) navigator.vibrate(10); ofSetReply(+li.dataset.mid); } }
+    if (el && dx > 56) { const li = el.closest(".wm"); if (li) { if (navigator.vibrate) navigator.vibrate(10); reply(+li.dataset.mid); } }
     reset();
   });
   box.addEventListener("touchcancel", reset);
   box.addEventListener("contextmenu", e => {
     const li = e.target.closest(".wm"); if (!li || e.target.closest("a")) return;
-    e.preventDefault(); if (!fired) ofMsgMenu(+li.dataset.mid); fired = false;
+    e.preventDefault(); if (!fired) menu(+li.dataset.mid); fired = false;
   });
+}
+// the message box grows with the text, up to about 6 lines
+const wGrow = ta => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; };
+
+function ofWire(j) {
+  const box = ofBox(); if (!box) return;
+  wFit(document.querySelector(".wchat.open"), box);
+  const un = $("#of_unread");
+  if (un) un.scrollIntoView({block: "start"}); else box.scrollTop = box.scrollHeight;
+  box.addEventListener("scroll", () => { ofDownBtn(); if (box.scrollTop < 80) ofOlder(); if (ofNearBottom()) { OF.newCount = 0; ofDownBtn(); } }, {passive: true});
+  wGestures(box, ofMsgMenu, ofSetReply, () => OF.data.thread.can_post);
   const f = $("#of_f"); if (!f) return;
   const ta = $("#of_text"), fi = $("#of_file"), att = $("#of_att"), nm = $("#of_docname"), send = f.querySelector(".wsend"), ug = $("#of_urgent");
-  const grow = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; };
+  const grow = () => wGrow(ta);
   const ready = () => { send.classList.toggle("on", !!(ta.value.trim() || fi.files[0])); };
   ta.addEventListener("input", () => { grow(); ready(); });
   const fine = matchMedia("(pointer:fine)").matches;
