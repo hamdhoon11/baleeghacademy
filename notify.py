@@ -142,7 +142,7 @@ def register(app, c, now):
     def run_reminders(dry):
         """Create the day's reminders. Safe to run any number of times a day. dry=True counts what WOULD be created and keeps nothing."""
         n, t = now(), now().date()
-        out = {"date": t.isoformat(), "fee_due_soon": 0, "fee_overdue": 0, "assignment_due": 0, "admin_digest": 0, "removed_old": 0, "skipped": ""}
+        out = {"date": t.isoformat(), "fee_due_soon": 0, "fee_overdue": 0, "assignment_due": 0, "admin_digest": 0, "office_notes": 0, "removed_old": 0, "skipped": ""}
         if not enabled():
             out["skipped"] = "Notifications are turned off in Settings"
             return out
@@ -182,6 +182,9 @@ def register(app, c, now):
                                         f"{wa} {'person' if wa == 1 else 'people'} to remind on WhatsApp (Fees, Reminders).", "fees", f"digest-overdue:{t.isoformat()}")
         if slips:
             out["admin_digest"] += push(fee_admins, "admin_slips", "Payment slips waiting", f"{slips} slip{'s are' if slips != 1 else ' is'} waiting to be checked.", "fees", f"digest-slips:{t.isoformat()}")
+        # v0.8.76: reminders other modules add (office.py: notes due today or overdue). Each returns how many it made.
+        for name, fn in app.extensions.get("daily_reminders", []):
+            out[name] = out.get(name, 0) + fn(t, push)
         # 5. housekeeping: read ones after 90 days, everything after 180
         read_cut, all_cut = utc(n - dt.timedelta(days=KEEP_READ_DAYS)), utc(n - dt.timedelta(days=KEEP_ALL_DAYS))
         cur = db().execute("DELETE FROM notifications WHERE (read_at IS NOT NULL AND read_at<?) OR created_at<?", (read_cut, all_cut))
@@ -189,12 +192,12 @@ def register(app, c, now):
         return out
 
     def finish(out, dry, system):
-        made = out["fee_due_soon"] + out["fee_overdue"] + out["assignment_due"] + out["admin_digest"]
+        made = out["fee_due_soon"] + out["fee_overdue"] + out["assignment_due"] + out["admin_digest"] + out.get("office_notes", 0)
         if dry: db().rollback(); return out
         db().execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (LAST_RUN_KEY, utc()))
         if made or out["removed_old"]:
             audit("run_reminders", "notification", None,
-                  f"{out['date']}: fee due soon {out['fee_due_soon']}, overdue {out['fee_overdue']}, assignments {out['assignment_due']}, admin {out['admin_digest']}, removed {out['removed_old']} ({'scheduled run' if system else 'run by an admin'})",
+                  f"{out['date']}: fee due soon {out['fee_due_soon']}, overdue {out['fee_overdue']}, assignments {out['assignment_due']}, admin {out['admin_digest']}, notes {out.get('office_notes', 0)}, removed {out['removed_old']} ({'scheduled run' if system else 'run by an admin'})",
                   **({"role": "system"} if system else {}))
         db().commit()
         return out

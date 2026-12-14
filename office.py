@@ -24,6 +24,13 @@ Urgent alerts (v0.8.70)
   - The superadmin, and the admins and teachers the superadmin allows (users.can_send_urgent, Office -> Urgent alerts), can send a chat message
     or give a task "as an urgent alert". It reaches every member, muted or not, as a bell notification and a pop-up that stays on screen.
     It goes through Do Not Disturb only on phones where the person let the portal through; the Office shows each person how.
+Notes (v0.8.76, admins only)
+  - A note has a title, text, a colour, a due date and a pin. Lines written "[ ] ..." are a checklist ticked on the card.
+  - Private notes are seen by their writer only (the superadmin cannot read them). Shared notes are seen and edited by every admin with the
+    Office area; every change to a shared note is in the activity log with who did it. Private notes are kept out of the activity log, which
+    other admins can read.
+  - Done / Reopen keeps track of what is finished. On the due date (and after it, while still open) the daily reminder run notifies the writer.
+  - Deleting keeps the row (deleted_at), so a shared note's history stays.
 Who
   - Admins need the "office" area. Teachers need no area; they only ever see what they were added to or given.
 """
@@ -220,7 +227,10 @@ def register(app, c):
         open_mine = one(f"SELECT COUNT(*) AS n FROM office_tasks WHERE assigned_to=? AND status IN ('open','in_progress','returned')", (uid,))["n"]
         waiting = one("SELECT COUNT(*) AS n FROM office_tasks WHERE status='submitted'")["n"] if sup() else 0
         unread = unread_total(uid, admin)
-        return jsonify(unread_messages=unread, my_open_tasks=open_mine, approvals_waiting=waiting, badge=unread + open_mine + waiting, is_super=sup(),
+        notes_due = one("SELECT COUNT(*) AS n FROM office_notes WHERE deleted_at IS NULL AND status='open' AND remind=1 AND due_date IS NOT NULL AND due_date<=? "
+                        "AND (shared=1 OR created_by=?)", (today(), uid))["n"] if admin else 0   # v0.8.76
+        return jsonify(unread_messages=unread, my_open_tasks=open_mine, approvals_waiting=waiting, notes_due=notes_due,
+                       badge=unread + open_mine + waiting + notes_due, is_super=sup(),
                        can_urgent=can_urgent())
 
     @app.get("/api/office/people")
@@ -844,6 +854,158 @@ def register(app, c):
         if on: c.notify([uid], "office", "You can now send urgent alerts", "In the Office, tick \"Urgent alert\" on a message or a task. Use it only when it cannot wait.", "office")
         db().commit()
         return jsonify(ok=True, changed=True)
+
+    # ---------------- notes (admins) ----------------
+    NOTE_COLORS = ("plain", "yellow", "green", "blue", "pink", "purple")
+    NQ = ("SELECT n.*,cu.full_name AS writer,uu.full_name AS editor,du.full_name AS doner FROM office_notes n LEFT JOIN users cu ON cu.id=n.created_by "
+          "LEFT JOIN users uu ON uu.id=n.updated_by LEFT JOIN users du ON du.id=n.done_by")
+
+    def note_or_404(nid):
+        n = one(NQ + " WHERE n.id=? AND n.deleted_at IS NULL", (nid,))
+        if not n or not (n["shared"] or n["created_by"] == me()): return None
+        return n
+
+    def note_shape(n):
+        x = dict(n)
+        x["mine"] = n["created_by"] == me()
+        x["shared"], x["pinned"], x["remind"] = bool(n["shared"]), bool(n["pinned"]), bool(n["remind"])
+        x["overdue"] = bool(n["due_date"] and n["status"] == "open" and n["due_date"] < today())
+        x["due_today"] = bool(n["due_date"] and n["status"] == "open" and n["due_date"] == today())
+        lines = (n["body"] or "").split("\n")
+        boxes = [l for l in lines if re.match(r"^\s*\[( |x|X)\]\s", l)]
+        x["checks"] = len(boxes); x["checked"] = sum(1 for l in boxes if re.match(r"^\s*\[(x|X)\]", l))
+        x["can_delete"] = x["mine"] or sup()
+        return x
+
+    def note_fields(d, creating):
+        out = {}
+        if creating or "title" in d: out["title"] = re.sub(r"\s+", " ", (d.get("title") or "").strip())[:160] or None
+        if creating or "body" in d:
+            b = (d.get("body") or "").replace("\r\n", "\n").rstrip()
+            if len(b) > 20000: return None, "A note can be at most 20,000 characters"
+            out["body"] = b or None
+        if creating and not (out.get("title") or out.get("body")): return None, "Write a title or some text"
+        if creating or "shared" in d: out["shared"] = 1 if is_urgent({"urgent": d.get("shared")}) else 0
+        if creating or "pinned" in d: out["pinned"] = 1 if is_urgent({"urgent": d.get("pinned")}) else 0
+        if creating or "remind" in d: out["remind"] = 0 if d.get("remind") in (False, 0, "0", "false") else 1
+        if creating or "color" in d:
+            v = d.get("color") or "plain"
+            if v not in NOTE_COLORS: return None, "Unknown colour"
+            out["color"] = v
+        if creating or "due_date" in d:
+            v = (d.get("due_date") or "").strip() or None
+            if v and not DATE.match(v): return None, "The due date must be YYYY-MM-DD"
+            out["due_date"] = v
+        return out, None
+
+    def note_log(n, action, detail=None, **kw):
+        if n["shared"]: audit(action, "office_note", n["id"], (n["title"] or (n["body"] or "")[:60] or "note") + (f": {detail}" if detail else ""), **kw)
+
+    @app.get("/api/office/notes")
+    @ADM
+    def of_notes():
+        a, w, args = request.args, ["n.deleted_at IS NULL", "(n.shared=1 OR n.created_by=?)"], [me()]
+        scope = a.get("scope") or "all"
+        if scope == "mine": w.append("n.shared=0")
+        elif scope == "shared": w.append("n.shared=1")
+        elif scope != "all": return err("Unknown scope")
+        st = a.get("status") or "open"
+        if st in ("open", "done"): w.append("n.status=?"); args.append(st)
+        elif st != "all": return err("Unknown status")
+        q = (a.get("q") or "").strip()[:100].lower()
+        if q: w.append("(LOWER(COALESCE(n.title,'')) LIKE ? OR LOWER(COALESCE(n.body,'')) LIKE ?)"); args += [f"%{q}%"] * 2
+        ns = rows(NQ + " WHERE " + " AND ".join(w) + " ORDER BY n.pinned DESC, CASE WHEN n.status='open' AND n.due_date IS NOT NULL THEN 0 ELSE 1 END, "
+                  "CASE WHEN n.status='open' THEN n.due_date END, COALESCE(n.updated_at,n.created_at) DESC LIMIT 500", args)
+        counts = one("SELECT SUM(CASE WHEN status='open' THEN 1 ELSE 0 END) AS open, SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS done, "
+                     "SUM(CASE WHEN status='open' AND due_date IS NOT NULL AND due_date<=? THEN 1 ELSE 0 END) AS due "
+                     "FROM office_notes WHERE deleted_at IS NULL AND (shared=1 OR created_by=?)", (today(), me()))
+        return jsonify(notes=[note_shape(n) for n in ns], counts={k: counts[k] or 0 for k in ("open", "done", "due")}, colors=NOTE_COLORS)
+
+    @app.post("/api/office/notes")
+    @ADM
+    def of_note_add():
+        v, m = note_fields(request.get_json(silent=True) or {}, True)
+        if m: return err(m)
+        nid = db().execute("INSERT INTO office_notes(title,body,shared,pinned,remind,color,due_date,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                           (v["title"], v["body"], v["shared"], v["pinned"], v["remind"], v["color"], v["due_date"], me(), now(), now())).lastrowid
+        note_log(one("SELECT * FROM office_notes WHERE id=?", (nid,)), "office_note_add")
+        db().commit()
+        return jsonify(id=nid), 201
+
+    @app.patch("/api/office/notes/<int:nid>")
+    @ADM
+    def of_note_edit(nid):
+        n = note_or_404(nid)
+        if not n: return err("Note not found", 404)
+        d = request.get_json(silent=True) or {}
+        if "shared" in d and n["created_by"] != me(): return err("Only the person who wrote the note can make it private or shared", 403)
+        v, m = note_fields(d, False)
+        if m: return err(m)
+        if "title" in v or "body" in v:
+            if not ((v.get("title", n["title"])) or (v.get("body", n["body"]))): return err("A note needs a title or some text")
+        ch = {k: v[k] for k in v if v[k] != n[k]}
+        if "status" in d:
+            if d["status"] not in ("open", "done"): return err("Unknown status")
+            if d["status"] != n["status"]:
+                ch["status"] = d["status"]; ch["done_by"] = me() if d["status"] == "done" else None; ch["done_at"] = now() if d["status"] == "done" else None
+        if not ch: return jsonify(ok=True, changed=False)
+        ch["updated_by"], ch["updated_at"] = me(), now()
+        db().execute(f"UPDATE office_notes SET {','.join(k + '=?' for k in ch)} WHERE id=?", (*ch.values(), nid))
+        what = [k for k in ch if k not in ("updated_by", "updated_at", "done_by", "done_at")]
+        if "status" in ch: note_log(n, "office_note_done" if ch["status"] == "done" else "office_note_reopen")
+        if "shared" in ch:
+            if ch["shared"]: note_log({**dict(n), "shared": 1}, "office_note_share")
+            else: note_log(n, "office_note_unshare")
+        rest = [k for k in what if k not in ("status", "shared")]
+        if rest: note_log(n, "office_note_edit", ", ".join(k.replace("_", " ") for k in rest))
+        db().commit()
+        return jsonify(ok=True, changed=True)
+
+    @app.post("/api/office/notes/<int:nid>/check")
+    @ADM
+    def of_note_check(nid):
+        """Tick or untick one checklist line (counted among the checklist lines only), without sending the whole text back."""
+        n = note_or_404(nid)
+        if not n: return err("Note not found", 404)
+        d = request.get_json(silent=True) or {}
+        try: k = int(d.get("item"))
+        except (TypeError, ValueError): return err("Choose a checklist item")
+        lines, seen = (n["body"] or "").split("\n"), -1
+        for i, l in enumerate(lines):
+            mt = re.match(r"^(\s*)\[( |x|X)\](\s.*)$", l)
+            if not mt: continue
+            seen += 1
+            if seen == k:
+                on = d.get("done") in (True, 1, "1", "true")
+                lines[i] = f"{mt.group(1)}[{'x' if on else ' '}]{mt.group(3)}"
+                db().execute("UPDATE office_notes SET body=?, updated_by=?, updated_at=? WHERE id=?", ("\n".join(lines), me(), now(), nid))
+                note_log(n, "office_note_check", f"{'ticked' if on else 'unticked'} \"{mt.group(3).strip()[:80]}\"")
+                db().commit()
+                return jsonify(ok=True)
+        return err("That checklist item is gone (the note was changed). Reload.", 409)
+
+    @app.delete("/api/office/notes/<int:nid>")
+    @ADM
+    def of_note_delete(nid):
+        n = note_or_404(nid)
+        if not n: return err("Note not found", 404)
+        if n["created_by"] != me() and not sup(): return err("Only the person who wrote it or the superadmin can delete a shared note", 403)
+        db().execute("UPDATE office_notes SET deleted_at=?, deleted_by=? WHERE id=?", (now(), me(), nid))
+        note_log(n, "office_note_delete")
+        db().commit()
+        return jsonify(ok=True)
+
+    def notes_due(day, push):
+        """Daily reminder run: an open note with a due date today or earlier tells its writer, once a day."""
+        made = 0
+        for n in rows("SELECT n.id,n.title,n.body,n.due_date,n.created_by FROM office_notes n JOIN users u ON u.id=n.created_by AND u.is_active=1 "
+                      "WHERE n.deleted_at IS NULL AND n.status='open' AND n.remind=1 AND n.due_date IS NOT NULL AND n.due_date<=?", (day.isoformat(),)):
+            late = n["due_date"] < day.isoformat()
+            made += push([n["created_by"]], "office_note", ("Note overdue: " if late else "Note due today: ") + (n["title"] or (n["body"] or "")[:60] or "note"),
+                         (f"It was due on {n['due_date']}." if late else "") + ((" " + (n["body"] or "")[:150]) if n["body"] else ""), f"office:n{n['id']}",
+                         f"note:{n['id']}:{day.isoformat()}")
+        return made
+    app.extensions.setdefault("daily_reminders", []).append(("office_notes", notes_due))
 
     # ---------------- activity (admins) ----------------
     @app.get("/api/office/activity")
