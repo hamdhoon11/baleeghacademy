@@ -163,6 +163,11 @@ def create_app(config=None):
         n = fn() if fn else dt.datetime.now(MVT)
         return n.astimezone(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
+    def mv_today():
+        """v0.8.82: today's date in the Maldives as 'YYYY-MM-DD', honouring an injected test clock."""
+        fn = app.config.get("NOW")
+        return (fn() if fn else dt.datetime.now(MVT)).astimezone(MVT).date().isoformat()
+
     def fill_codes():
         """Session 10: give any new student, teacher, enrolment or course its ID code. Call before the commit that stores the row."""
         return idcodes.fill_missing(db(), unenrolled_students=False)
@@ -884,6 +889,23 @@ def create_app(config=None):
             try: dt.date.fromisoformat(str(d["start_date"]))
             except ValueError: return "Start date must look like 2026-12-01"
         elif "start_date" in d: d["start_date"] = None
+        # v0.8.82: last class date (no classes shown and no monthly invoices after it), test date and time, closed for applications
+        for k, label in (("last_class_date", "Last class date"), ("test_date", "Test date")):
+            if d.get(k):
+                try: d[k] = dt.date.fromisoformat(str(d[k]).strip()).isoformat()
+                except ValueError: return f"{label} must look like 2026-12-01"
+            elif k in d: d[k] = None
+        if d.get("test_time"):
+            if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", str(d["test_time"]).strip()): return "Test time must look like 09:30"
+            d["test_time"] = str(d["test_time"]).strip()
+        elif "test_time" in d: d["test_time"] = None
+        if d.get("test_time") and not (d.get("test_date") or (bid and "test_date" not in d and (one("SELECT test_date FROM batches WHERE id=?", (bid,)) or {}).get("test_date"))):
+            return "Choose a test date before the test time"
+        old = one("SELECT start_date, last_class_date FROM batches WHERE id=?", (bid,)) if bid else None
+        sd = d["start_date"] if "start_date" in d else (old or {}).get("start_date")
+        ld = d["last_class_date"] if "last_class_date" in d else (old or {}).get("last_class_date")
+        if sd and ld and ld < sd: return "The last class date cannot be before the start date"
+        if "apply_closed" in d: d["apply_closed"] = 1 if d["apply_closed"] in (True, 1, "1", "true", "on", "yes") else 0
         return None
 
     @app.post("/api/batches")
@@ -899,9 +921,11 @@ def create_app(config=None):
         if not co: return err("Course not found", 404)
         if not co["is_active"]: return err("This course or tuition class is inactive. Make it active before adding a batch.", 409)
         try:
-            cur = db().execute("INSERT INTO batches(course_id,code,days,start_time,end_time,start_date,capacity,teacher_id,meet_link,status) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            cur = db().execute("INSERT INTO batches(course_id,code,days,start_time,end_time,start_date,capacity,teacher_id,meet_link,status,"
+                               "last_class_date,test_date,test_time,apply_closed) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                (d["course_id"], d["code"], d.get("days"), d.get("start_time"), d.get("end_time"), d.get("start_date"),
-                                d["capacity"], d.get("teacher_id"), d.get("meet_link"), d.get("status", "open")))
+                                d["capacity"], d.get("teacher_id"), d.get("meet_link"), d.get("status", "open"),
+                                d.get("last_class_date"), d.get("test_date"), d.get("test_time"), d.get("apply_closed", 0)))
         except dbx.IntegrityError:
             return err("That batch code already exists for this course", 409)
         audit("create_batch", "batch", cur.lastrowid, d["code"], batch_id=cur.lastrowid)
@@ -913,7 +937,8 @@ def create_app(config=None):
     @auth("admin", perm="batches")
     def batches_update(bid):
         d = request.get_json(silent=True) or {}
-        f = [k for k in ("course_id", "code", "days", "start_time", "end_time", "start_date", "capacity", "teacher_id", "meet_link", "status") if k in d]   # the Batches screen no longer sends meet_link (Session 12); the API still accepts it
+        f = [k for k in ("course_id", "code", "days", "start_time", "end_time", "start_date", "capacity", "teacher_id", "meet_link", "status",
+                         "last_class_date", "test_date", "test_time", "apply_closed") if k in d]   # the Batches screen no longer sends meet_link (Session 12); the API still accepts it
         if not f: return err("Nothing to update")
         old = one("SELECT * FROM batches WHERE id=?", (bid,))
         if not old: return err("Batch not found", 404)
@@ -930,7 +955,14 @@ def create_app(config=None):
         audit("update_batch", "batch", bid, diff_detail(old, f, d), batch_id=bid)
         if "teacher_id" in d and str(old["teacher_id"]) != str(d["teacher_id"]): audit("assign_teacher", "batch", bid, old["code"], batch_id=bid, old=old["teacher_id"], new=d["teacher_id"])
         db().commit()
-        return jsonify(ok=True)
+        out = {"ok": True}
+        if d.get("last_class_date"):   # v0.8.82: invoices made earlier for months after the last class are left alone; say so, so the office can void them
+            n = one("SELECT COUNT(*) n FROM invoices WHERE batch_id=? AND kind='monthly' AND period>? AND status IN ('unpaid','partial')",
+                    (bid, d["last_class_date"][:7]))["n"]
+            if n: out.update(warning="open_invoices_after_end", open_after_end=n,
+                             message=f"{n} unpaid invoice{'s' if n != 1 else ''} for months after {d['last_class_date'][:7]} already exist for this batch. "
+                                     "They were not changed: void them in Fees if they should not be paid.")
+        return jsonify(out)
 
     @app.delete("/api/batches/<int:bid>")
     @auth("admin", perm="batches")
@@ -1118,7 +1150,8 @@ def create_app(config=None):
     def public_batches():
         return jsonify(rows("SELECT b.id,b.course_id,b.code,b.start_time,b.end_time,b.days,b.status,"
                             "b.capacity-(SELECT COUNT(*) FROM enrollments e WHERE e.batch_id=b.id AND e.status='active') AS spots "
-                            "FROM batches b JOIN courses c ON c.id=b.course_id WHERE b.status IN ('open','running') AND c.status='open' ORDER BY b.id"))
+                            "FROM batches b JOIN courses c ON c.id=b.course_id WHERE b.status IN ('open','running') AND c.status='open' "
+                            "AND COALESCE(b.apply_closed,0)=0 AND (b.last_class_date IS NULL OR b.last_class_date>=?) ORDER BY b.id", (mv_today(),)))
 
     @app.post("/api/public/apply")
     def apply():
@@ -1143,8 +1176,11 @@ def create_app(config=None):
         course = one("SELECT id,status FROM courses WHERE id=?", (f["course_id"],))
         if not course or course["status"] != "open": return err("This course is not open for applications")
         batch_id = f.get("batch_id") or None
-        if batch_id and not one("SELECT id FROM batches WHERE id=? AND course_id=?", (batch_id, course["id"])):
-            return err("Choose a batch that belongs to the course")
+        if batch_id:
+            b_ = one("SELECT id, status, apply_closed, last_class_date FROM batches WHERE id=? AND course_id=?", (batch_id, course["id"]))
+            if not b_: return err("Choose a batch that belongs to the course")
+            if b_["apply_closed"] or b_["status"] == "closed" or (b_["last_class_date"] and b_["last_class_date"] < mv_today()):   # v0.8.82
+                return err("This batch is not taking applications. Choose another batch or No preference.")
         minor_age = setting_int("minor_age")
         minor = age < minor_age
         if minor:

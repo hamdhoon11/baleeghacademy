@@ -330,6 +330,9 @@ def init_schema(conn, base):
     if "teacher_id" not in conn.columns("expenses"): conn.execute("ALTER TABLE expenses ADD COLUMN teacher_id INTEGER REFERENCES users(id)")
     if "expense_id" not in conn.columns("teacher_payments"): conn.execute("ALTER TABLE teacher_payments ADD COLUMN expense_id INTEGER")
     if "end_time" not in conn.columns("batches"): conn.execute("ALTER TABLE batches ADD COLUMN end_time TEXT")   # v0.8.58: class end time (NULL = course minutes)
+    bcols = conn.columns("batches")   # v0.8.82: last class date, test date and time, closed for applications
+    for col, decl in (("last_class_date", "TEXT"), ("test_date", "TEXT"), ("test_time", "TEXT"), ("apply_closed", "INTEGER NOT NULL DEFAULT 0")):
+        if col not in bcols: conn.execute(f"ALTER TABLE batches ADD COLUMN {col} {decl}")
     if "is_head" not in conn.columns("teachers"): conn.execute("ALTER TABLE teachers ADD COLUMN is_head INTEGER NOT NULL DEFAULT 0")   # v0.8.58: head teacher
     upgrade_v0864(conn)
     pcols = conn.columns("payments")   # v0.8.81: a payment recorded without a slip can be marked "no slip needed"

@@ -83,6 +83,7 @@ def register(app, c):
     MINUTES = (f"CASE WHEN b.end_time IS NOT NULL AND b.start_time IS NOT NULL AND b.end_time > b.start_time "
                f"THEN {HM('b.end_time')}-{HM('b.start_time')} ELSE COALESCE(c.minutes_per_class,60) END")
     BQ = ("SELECT b.id,b.code,b.days,b.start_time,b.end_time,b.start_date,b.status,b.meet_link,b.teacher_id,b.course_id,"
+          "b.last_class_date,b.test_date,b.test_time,"
           f"c.name AS course_name,{MINUTES} AS minutes,u.full_name AS teacher_name "
           "FROM batches b JOIN courses c ON c.id=b.course_id LEFT JOIN users u ON u.id=b.teacher_id")
 
@@ -188,16 +189,23 @@ def register(app, c):
         for b in batches:
             if b["status"] == "closed": continue
             seen = {}
+            last = b.get("last_class_date")   # v0.8.82: nothing after the last class date, except a class that already has attendance
             wanted = {DAYS.index(x) for x in (b["days"] or "").split(",") if x in DAYS}
             if wanted and b["start_time"]:
                 d = d0
                 while d <= d1:
-                    if d.weekday() in wanted and (not b["start_date"] or d.isoformat() >= b["start_date"]):
+                    if d.weekday() in wanted and (not b["start_date"] or d.isoformat() >= b["start_date"]) and (not last or d.isoformat() <= last):
                         seen[(d.isoformat(), b["start_time"])] = {"status": "scheduled", "extra": False, "session_id": None, "topic": None, "note": None, "own_link": None}
                     d += dt.timedelta(days=1)
             for (bid, sd, st), s in sess.items():
                 if bid != b["id"]: continue
+                if last and sd > last and s["status"] != "held": continue
                 seen[(sd, st)] = {"status": s["status"], "extra": (sd, st) not in seen, "session_id": s["id"], "topic": s["topic"], "note": s["note"], "own_link": s.get("meet_link")}
+            for o in seen.values(): o["kind"] = "class"
+            td = b.get("test_date")   # v0.8.82: the batch's test, shown on its date (at the test time, else the class time, else 09:00)
+            if td and d0.isoformat() <= td <= d1.isoformat():   # a class at the same date and time is replaced by the test
+                tt = b.get("test_time") or b["start_time"] or "09:00"
+                seen[(td, tt)] = {"status": "test", "kind": "test", "extra": False, "session_id": None, "topic": None, "note": None, "own_link": None}
             for (sd, st), o in seen.items():
                 start = dt.datetime.combine(dt.date.fromisoformat(sd), dt.time.fromisoformat(st), tzinfo=MVT)
                 end = start + dt.timedelta(minutes=b["minutes"])
@@ -208,8 +216,10 @@ def register(app, c):
                 o.update(batch_id=b["id"], batch_code=b["code"], course_name=b["course_name"], teacher_name=b["teacher_name"],
                          date=sd, weekday=DAYS[start.weekday()], start_time=st, end_time=end.strftime("%H:%M"), minutes=b["minutes"],
                          meet_link=link, starts_at=start.isoformat(), _start=start, _end=end,
-                         can_join=bool(o["status"] != "cancelled" and link and start - early <= n <= end),
-                         live=bool(o["status"] != "cancelled" and start <= n <= end))
+                         can_join=bool(o["kind"] == "class" and o["status"] != "cancelled" and link and start - early <= n <= end),
+                         live=bool(o["kind"] == "class" and o["status"] != "cancelled" and start <= n <= end),
+                         last_class_date=b.get("last_class_date"))
+                if o["kind"] == "test": o["meet_link"] = None
                 out.append(o)
         out.sort(key=lambda o: (o["date"], o["start_time"], o["batch_id"]))
         return out
@@ -228,7 +238,7 @@ def register(app, c):
         """v0.8.35, admin To do: today's classes that have started, are not cancelled and have no attendance yet (all batches)."""
         t0 = today()
         bs = rows(BQ + " WHERE b.status IN ('open','running')")
-        occ = [o for o in occurrences(bs, t0, t0) if o["status"] != "cancelled" and o["_start"] <= now()]
+        occ = [o for o in occurrences(bs, t0, t0) if o["kind"] == "class" and o["status"] != "cancelled" and o["_start"] <= now()]
         done = attendance_taken([o["batch_id"] for o in occ], t0.isoformat())
         return [clean(o) for o in occ if o["batch_id"] not in done]
     app.extensions["classes_without_attendance"] = classes_without_attendance
@@ -556,7 +566,7 @@ def register(app, c):
         end = min(dt.date.fromisoformat(d2) if d2 else t0 + dt.timedelta(days=27), t0 + dt.timedelta(days=92))   # upcoming looks ahead 28 days unless a range ends sooner, never beyond 92
         if end >= start:
             bs = rows(BQ + f" WHERE b.id IN ({m}) ORDER BY b.id", list(bids))
-            out["classes_upcoming"] = sum(1 for o in occurrences(bs, start, end) if o["date"] >= t0.isoformat() and o["status"] not in ("cancelled", "held"))
+            out["classes_upcoming"] = sum(1 for o in occurrences(bs, start, end) if o["kind"] == "class" and o["date"] >= t0.isoformat() and o["status"] not in ("cancelled", "held"))
         import auditview
         w2, a2 = "", []
         if d1: w2 += " AND created_at>=?"; a2.append(auditview.utc_bounds(d1))
@@ -1296,7 +1306,7 @@ def register(app, c):
             for r in rows(f"SELECT status,COUNT(*) n,SUM(CASE WHEN session_date>=? THEN 1 ELSE 0 END) recent FROM sessions WHERE batch_id IN ({marks(len(ids))}) GROUP BY status", [since, *ids]):
                 if r["status"] == "held": cl["held"], cl["held_30d"] = r["n"], r["recent"] or 0
                 elif r["status"] == "cancelled": cl["cancelled"] = r["n"]
-        occ = [o for o in occurrences(bs, t0, t0 + dt.timedelta(days=27)) if o["date"] >= t0.isoformat() and o["status"] not in ("cancelled", "held")]
+        occ = [o for o in occurrences(bs, t0, t0 + dt.timedelta(days=27)) if o["kind"] == "class" and o["date"] >= t0.isoformat() and o["status"] not in ("cancelled", "held")]
         cl["upcoming"] = len(occ); cl["next"] = [clean(o) for o in occ[:5]]
         out["classes"] = cl
         # assignments, tests, hand-ins, grading: the Session 18 definitions
@@ -1402,7 +1412,7 @@ def register(app, c):
         else:
             if ids and can("classroom"):
                 t_s = now().isoformat()
-                todays = [o for o in occurrences(bs, t0, t0) if o["date"] == t0.isoformat() and o.get("status") != "cancelled"]
+                todays = [o for o in occurrences(bs, t0, t0) if o["kind"] == "class" and o["date"] == t0.isoformat() and o.get("status") != "cancelled"]
                 done = attendance_taken([o["batch_id"] for o in todays], t0.isoformat())
                 for o in todays:
                     label = f"{o['course_name']} · {o['batch_code']}"
@@ -1434,11 +1444,18 @@ def register(app, c):
         todays = [clean(o) for o in occ if o["date"] == t0.isoformat()]
         if u["role"] == "teacher":   # v0.8.35: the teacher's Home shows "Take attendance" or "Attendance taken" per class
             done = attendance_taken([o["batch_id"] for o in todays], t0.isoformat())
-            for o in todays: o["attendance_taken"] = o["batch_id"] in done; o["started"] = o["starts_at"] <= now().isoformat()
+            for o in todays:
+                if o["kind"] == "class": o["attendance_taken"] = o["batch_id"] in done; o["started"] = o["starts_at"] <= now().isoformat()
         out = {"today": todays,
                "week": [clean(o) for o in occ if o["date"] < (t0 + dt.timedelta(days=7)).isoformat()],
                "next_class": clean(nxt) if nxt else None,
-               "batches_without_schedule": [{"id": b["id"], "course_name": b["course_name"], "code": b["code"]} for b in bs if b["status"] != "closed" and not (b["days"] and b["start_time"])]}
+               "batches_without_schedule": [{"id": b["id"], "course_name": b["course_name"], "code": b["code"]} for b in bs
+                                            if b["status"] != "closed" and not (b["days"] and b["start_time"]) and not (b["last_class_date"] and b["last_class_date"] < t0.isoformat())],
+               # v0.8.82: batches whose classes have finished, with the test date (and whether it has passed)
+               "classes_ended": [{"batch_id": b["id"], "course_name": b["course_name"], "batch_code": b["code"], "last_class_date": b["last_class_date"],
+                                  "test_date": b["test_date"], "test_time": b["test_time"] or (b["start_time"] if b["test_date"] else None),
+                                  "test_done": bool(b["test_date"] and b["test_date"] < t0.isoformat())}
+                                 for b in bs if b["status"] != "closed" and b["last_class_date"] and b["last_class_date"] < t0.isoformat()]}
         pl = None if u.get("permissions") is None else [x for x in u["permissions"].split(",") if x]
         allow = lambda area: pl is None or area in pl
         if u["role"] == "student":
