@@ -74,7 +74,8 @@ AREA = [("/api/applications", "admissions"), ("/api/announcements", "classroom")
         ("/api/staff", "staff_room"), ("/api/office", "office"), ("/api/interest", "admissions"), ("/api/substitutions", "batches"), ("/api/users", "people"), ("/api/courses", "courses"), ("/api/batches", "batches")]
 PUBLIC = {"/api/public/logo",   # v0.8.48: the logo shows on the sign-in page, before anyone signs in
           "/manifest.webmanifest", "/apple-touch-icon.png",   # v0.8.59: installable app; phones read these before anyone signs in (name and icon only)
-          "/", "/<path:filename>", "/api/auth/login", "/api/auth/forgot", "/api/cron/generate-invoices", "/api/cron/reminders", "/api/health", "/api/public/apply",
+          "/", "/index.html", "/<path:filename>",   # v0.8.83: /index.html is the same page as /
+          "/api/auth/login", "/api/auth/forgot", "/api/cron/generate-invoices", "/api/cron/reminders", "/api/health", "/api/public/apply",
           "/api/public/apply/status", "/api/public/batches", "/api/public/courses", "/api/public/info"}
 PARAM = {}
 

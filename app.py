@@ -281,6 +281,10 @@ def create_app(config=None):
         resp.headers.setdefault("Content-Security-Policy", "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
         if request.path == "/sw.js":   # v0.8.59: the browser must always fetch the newest service worker, or an update could be held back
             resp.headers["Cache-Control"] = "no-cache"; resp.headers["Service-Worker-Allowed"] = "/"
+        elif not request.path.startswith("/api/") and (request.path == "/" or request.path.endswith((".html", ".js", ".json", ".css"))):
+            # v0.8.83: pages, scripts and texts are checked with the server every time (a quick "not changed" answer when they are the same).
+            # Without this, browsers kept old scripts for days after an update.
+            resp.headers.setdefault("Cache-Control", "no-cache")
         if request.is_secure or ON_VERCEL or request.headers.get("X-Forwarded-Proto") == "https":
             resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         return resp
@@ -289,9 +293,23 @@ def create_app(config=None):
     def preflight(_):
         return "", 204
 
+    # v0.8.83: the page asks for its scripts with the version in the address (ui.js?v=v0.8.83), so a new version is always a fresh download,
+    # even for a browser that still holds an old copy. The version is the one in sw.js, which changes with every release.
+    def _asset_version():
+        try:
+            m = re.search(r'const VERSION = "([^"]+)"', open(os.path.join(app.static_folder, "sw.js"), encoding="utf-8").read())
+            return m.group(1) if m else "0"
+        except OSError: return "0"
+    ASSET_V = _asset_version()
+    def _index_html():
+        html = open(os.path.join(app.static_folder, "index.html"), encoding="utf-8").read()
+        return re.sub(r'<script src="([a-z_]+\.js)"></script>', lambda m: f'<script src="{m.group(1)}?v={ASSET_V}"></script>', html)
+    INDEX_HTML = _index_html()
+
     @app.get("/")
+    @app.get("/index.html")
     def index():
-        return send_from_directory(app.static_folder, "index.html")
+        return Response(INDEX_HTML if not app.debug else _index_html(), mimetype="text/html")
 
     # v0.8.59: installable app. The manifest is built here so it carries the academy's name and, when it suits, its logo as the app icon.
     @app.get("/manifest.webmanifest")
