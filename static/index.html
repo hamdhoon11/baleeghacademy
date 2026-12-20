@@ -120,7 +120,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--lagoon)}
 .fxbm td,.fxbm tfoot th{white-space:nowrap}
 .pm{margin:1rem 0;padding:.9rem 1rem;border:1px solid #dfe7e9;border-radius:12px;background:#f8fbfb}.pmg{border:0;padding:0;margin:.25rem 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(8.5rem,1fr));gap:.45rem}.pmg legend{font-weight:600;margin-bottom:.4rem}
 .pmm{display:flex;flex-direction:column;gap:.1rem;padding:.5rem .6rem .5rem 2.5rem;border:1px solid #d5dfe2;border-radius:10px;background:#fff;position:relative;cursor:pointer;min-height:44px;font-size:.85rem}.pmm input{position:absolute;left:.65rem;top:.65rem;width:1.15rem;height:1.15rem;margin:0}.pmm span{color:var(--ink2)}
-.pmm.paid,.pmm.waived{background:#eef6f0;cursor:default;opacity:.8}.pmm.none{border-style:dashed}.pmm:has(input:checked){border-color:var(--teal,#0e5c63);box-shadow:0 0 0 2px #0e5c6333}.pmt{margin:.5rem 0}
+.pmm.paid,.pmm.waived{background:#eef6f0;cursor:default;opacity:.8}.pmm.end{background:#f3f4f5;cursor:default;opacity:.6}.pmm.none{border-style:dashed}.pmm:has(input:checked){border-color:var(--teal,#0e5c63);box-shadow:0 0 0 2px #0e5c6333}.pmt{margin:.5rem 0}
 .apb-g{margin-top:1rem;padding-top:.75rem;border-top:1px solid #dfe7e9}.apb-g h3{margin:0 0 .35rem;font-size:1rem}.apb-g select{max-width:16rem;min-width:0}.apb-g td.nw{white-space:nowrap}.apb-g td .rowflex{flex-wrap:wrap;gap:.4rem}
 .apb-g td>div{min-width:0}
 @media (max-width:720px){.apb-t table{width:100%}.apb-g td>div{flex:1 1 auto;text-align:end;max-width:62%}.apb-g td>div.apb-c{max-width:62%}.apb-g select{max-width:100%;width:100%}.apb-g td .rowflex{justify-content:flex-end;width:100%}.apb-g td details{text-align:start}}.fg tbody th .tag,.fg tbody th .linkbtn{text-transform:none;letter-spacing:0;font-weight:600}.fg tbody th .linkbtn{min-height:32px;padding:0;text-align:start}
@@ -315,6 +315,7 @@ label.inl{flex:0 0 auto;flex-direction:row;align-items:center;gap:.4rem}
 .tt-i{border-inline-start:3px solid var(--sun);padding:4px 6px;margin:6px 0;overflow-wrap:anywhere}
 .tt-i.off{opacity:.6;text-decoration:line-through}
 .tt-i.live{background:var(--mist)}
+.tt-i.test,.cl.test{border-inline-start:3px solid #b26a00;background:#fff7ea}
 /* v0.8.37: bulk actions */
 .bulkbar{position:sticky;top:calc(var(--top) + var(--sat));z-index:5;display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;background:var(--mist);border:1px solid var(--line);border-radius:var(--r-sm);padding:.5rem .7rem;margin-bottom:.7rem}
 .bulkbar[hidden]{display:none}

@@ -69,6 +69,10 @@ CREATE TABLE IF NOT EXISTS batches (
   days TEXT,                 -- e.g. 'Sun,Tue,Thu'
   start_time TEXT,           -- 'HH:MM' 24h, Maldives time
   end_time TEXT,             -- v0.8.58: 'HH:MM', after start_time; NULL = the course's minutes per class decide the length
+  last_class_date TEXT,      -- v0.8.82: 'YYYY-MM-DD'; no classes are shown after it and no monthly invoices are made for later months
+  test_date TEXT,            -- v0.8.82: 'YYYY-MM-DD'; shown in the timetable and on Home (the next thing after the last class)
+  test_time TEXT,            -- v0.8.82: 'HH:MM'; NULL = the batch's class time
+  apply_closed INTEGER NOT NULL DEFAULT 0,   -- v0.8.82: 1 = not offered on the apply form (the batch can still be open or running)
   start_date TEXT,
   capacity INTEGER NOT NULL DEFAULT 20,
   teacher_id INTEGER REFERENCES users(id),

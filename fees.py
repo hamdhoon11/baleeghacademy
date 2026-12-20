@@ -195,7 +195,7 @@ def register(app, c):
         if tell: tell_invoice(cur.lastrowid)
         return cur.lastrowid
 
-    ENR_SQL = ("SELECT e.id AS eid, e.student_id, e.enrolled_at, e.status AS estatus, b.id AS bid, b.code, c.id AS cid, c.name AS cname, c.level, "
+    ENR_SQL = ("SELECT e.id AS eid, e.student_id, e.enrolled_at, e.status AS estatus, b.id AS bid, b.code, b.last_class_date, c.id AS cid, c.name AS cname, c.level, "
                "c.monthly_fee_mvr AS fee, c.is_active AS cactive, u.is_active, u.full_name AS sname FROM enrollments e JOIN batches b ON b.id=e.batch_id JOIN courses c ON c.id=b.course_id "
                "JOIN users u ON u.id=e.student_id")
 
@@ -207,7 +207,12 @@ def register(app, c):
             return "0000-00"
         return month_of(d)
 
+    def after_end(e, period):
+        """v0.8.82: True when the batch's last class was before this fee month (no monthly invoice is made for it). The month of the last class is billed."""
+        return bool(e and e.get("last_class_date") and period > e["last_class_date"][:7])
+
     SKIP_MSG = {"course_inactive": "Course or tuition class is inactive (no new invoices)",
+                "batch_ended": "The batch's last class was before this month (no invoices after the last class)",
                 "fee_zero": "Course fee is 0 - set a monthly fee on the course",
                 "inactive_student": "Student account is deactivated",
                 "not_enrolled_yet": "Student enrolled after this billing month",
@@ -235,7 +240,8 @@ def register(app, c):
         """Bills the current month in full (first_invoice_mode='skip' starts next month). Returns {invoice_id, reason, message}; reason is None when an invoice was created."""
         e = one(ENR_SQL + " WHERE e.id=?", (eid,))
         reason = ("not_found" if not e else "not_active" if e["estatus"] != "active" else "course_inactive" if not e["cactive"] else "fee_zero" if e["fee"] <= 0
-                  else "first_month_skipped" if setting("first_invoice_mode", "full") == "skip" else None)
+                  else "first_month_skipped" if setting("first_invoice_mode", "full") == "skip"
+                  else "batch_ended" if after_end(e, month_of(today())) else None)
         iid = None
         if e and e["estatus"] == "active" and e["cactive"]:
             registration_invoice(e, user_id if user_id is not None else (getattr(g, "user", None) or {}).get("id"))
@@ -270,6 +276,7 @@ def register(app, c):
             if not e["cactive"]: bump("course_inactive", e); continue   # Session 12: inactive courses get no new invoices (old ones stay in reports)
             if e["fee"] <= 0: bump("fee_zero", e); continue
             if not e["is_active"]: bump("inactive_student", e); continue
+            if after_end(e, period): bump("batch_ended", e); continue   # v0.8.82
             em = enrolled_month(e["enrolled_at"])
             if em > period: bump("not_enrolled_yet", e); continue
             if em == period and setting("first_invoice_mode", "full") == "skip": bump("first_month_skipped", e); continue
@@ -296,7 +303,7 @@ def register(app, c):
         p, cur, n = enrolled_month(e["enrolled_at"]), month_of(today()), 0
         if p == "0000-00": return 0
         if setting("first_invoice_mode", "full") == "skip": p = next_month_start(p).isoformat()[:7]
-        while p < cur:
+        while p < cur and not after_end(e, p):   # v0.8.82: never past the batch's last class
             if make_invoice(e, p, False, user_id): n += 1
             p = next_month_start(p).isoformat()[:7]
         return n
@@ -1068,6 +1075,7 @@ def register(app, c):
         e = one(ENR_SQL + " WHERE e.id=?", (eid,))
         if not e: raise ValueError("Enrolment not found")
         if e["fee"] <= 0: raise ValueError("This course has no monthly fee")
+        if after_end(e, month): raise ValueError(f"{month}: the batch's last class was on {e['last_class_date']}, so there is no fee for this month")
         iid = make_invoice(e, month, False, user_id, tell=False)
         if not iid: raise ValueError(f"{month}: could not make the invoice")
         audit_c("invoice_create_for_payment", "invoice", iid, f"{month} for {e['sname']} ({e['cname']} {e['code']}), made to record a payment")
@@ -1096,10 +1104,11 @@ def register(app, c):
                 state = ("none" if not r else "waived" if r["status"] == "waived" else "paid" if r["balance"] <= 0 else "open")
                 months.append({"month": m, "state": state, "invoice_id": r["id"] if r else None, "number": inv_no({"id": r["id"], "period": m}) if r else None,
                                "due": r["due"] if r else due0, "paid": r["paid"] if r else 0, "balance": max(0, r["balance"]) if r else due0,
-                               "before_start": m < enrolled_month(e["enrolled_at"]), "future": m > cur})
+                               "before_start": m < enrolled_month(e["enrolled_at"]), "future": m > cur,
+                               "after_end": not r and after_end(e, m)})   # v0.8.82: no invoice can be made for it
                 m = shift_month(m, 1)
             out.append({"enrollment_id": e["eid"], "course": e["cname"] + (f" {e['level']}" if e["level"] else ""), "batch": e["code"], "status": e["estatus"],
-                        "fee": e["fee"], "start_month": enrolled_month(e["enrolled_at"]), "months": months})
+                        "fee": e["fee"], "start_month": enrolled_month(e["enrolled_at"]), "last_class_date": e["last_class_date"], "months": months})
         return jsonify(student=st, enrolments=out, this_month=cur)
 
     @app.post("/api/fees/pay-months")

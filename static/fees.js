@@ -361,9 +361,9 @@ function fxPmPanel(studs, d) {
   if (!d || !d.enrolments.length) return `<div class="sub pm">${head}<p class="hint">${esc(t("This student has no course or batch with a monthly fee."))}</p></div>`;
   const e = d.enrolments.find(x => String(x.enrollment_id) === String(pm.eid)) || d.enrolments[0];
   const word = {paid: t("Paid"), waived: t("Waived"), open: t("To pay"), none: t("No invoice yet")};
-  const box = m => { const dis = m.state === "paid" || m.state === "waived";
-    return `<label class="pmm ${m.state}${m.future ? " fut" : ""}"><input type="checkbox" class="pmchk" value="${esc(m.month)}" data-b="${m.balance}" ${dis ? "disabled" : ""}${(pm.ticked || []).includes(m.month) && !dis ? " checked" : ""}>`
-      + `<b>${esc(fxMon(m.month))}</b><span>${esc(word[m.state])}${dis ? "" : " · " + mvr(m.balance)}</span></label>`; };
+  const box = m => { const dis = m.state === "paid" || m.state === "waived" || m.after_end;   // v0.8.82: no fee after the batch's last class
+    return `<label class="pmm ${m.state}${m.future ? " fut" : ""}${m.after_end ? " end" : ""}"><input type="checkbox" class="pmchk" value="${esc(m.month)}" data-b="${m.balance}" ${dis ? "disabled" : ""}${(pm.ticked || []).includes(m.month) && !dis ? " checked" : ""}>`
+      + `<b>${esc(fxMon(m.month))}</b><span>${esc(m.after_end ? t("After the last class") : word[m.state])}${dis ? "" : " · " + mvr(m.balance)}</span></label>`; };
   return `<div class="sub pm">${head}${d.enrolments.length > 1 ? `<div class="rowflex row"><label>${esc(t("Course and batch"))}<select id="pm_e">${d.enrolments.map(x => `<option value="${x.enrollment_id}" ${x === e ? "selected" : ""}>${esc(x.course + " · " + x.batch)}</option>`).join("")}</select></label></div>` : `<p><b>${esc(e.course + " · " + e.batch)}</b> <span class="hint">${esc(t("started {m}").replace("{m}", fxMon(e.start_month)))}</span></p>`}`
     + `<form id="pm_f" data-e="${e.enrollment_id}"><fieldset class="pmg"><legend>${esc(t("Months this payment was for"))}</legend>${e.months.slice().reverse().map(box).join("")}</fieldset>`
     + `<p class="pmt">${esc(t("Total"))}: <b id="pm_tot">MVR 0</b> <span class="hint" id="pm_n"></span></p><div class="row">`
