@@ -65,6 +65,10 @@ All need `Authorization: Bearer <token>`. "Own batch" = teacher assigned to it (
 | GET | /materials | any | Materials for the caller's batches (`?batch_id=`) |
 | GET | /materials/:id/file | batch members, own teacher, admin | Download |
 | DELETE | /materials/:id | admin, own teacher | Remove |
+| GET | /class-docs | any | Course outlines and rules of the caller's batches (`?batch_id=`) |
+| POST | /class-docs | admin | Multipart `kind` (outline or rules), `scope` (batch, course or all), `batch_id`, `title?`, `note?`, `file`; tells the students and teachers |
+| GET | /class-docs/:id/file | active students and own teacher of its batches, admin | Download |
+| DELETE | /class-docs/:id | admin | Remove |
 
 Changes to earlier endpoints: `POST/PATCH /batches` now validate `days` (like `Sun,Tue,Thu`, normalised and ordered), `start_time` (`HH:MM`) and `meet_link` (must start with `https://`). `PUT /settings` accepts `low_attendance_pct`.
 
@@ -273,6 +277,10 @@ Generated from the `@auth` rules and checked by `tests/test_session32.py`, which
 | POST | `/api/auth/logout` | any signed-in role | - |
 | GET | `/api/auth/me` | any signed-in role | - |
 | GET | `/api/batches` | any signed-in role | - |
+| GET | `/api/class-docs` | any signed-in role | student: materials, teacher: classroom, admin: classroom |
+| POST | `/api/class-docs` | admin | classroom |
+| GET | `/api/class-docs/<int:did>/file` | any signed-in role | student: materials, teacher: classroom, admin: classroom |
+| DELETE | `/api/class-docs/<int:did>` | admin | classroom |
 | POST | `/api/batches` | admin | batches |
 | DELETE | `/api/batches/<int:bid>` | admin | batches |
 | PATCH | `/api/batches/<int:bid>` | admin | batches |

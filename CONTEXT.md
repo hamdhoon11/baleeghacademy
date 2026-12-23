@@ -37,6 +37,7 @@ Read this instead of the source. Regenerate the route and table sections with th
 | assignments | id, batch_id, title, description, kind, due_date, max_points, attachment, attachment_name, created_by, created_at |
 | submissions | id, assignment_id, student_id, text_answer, file, file_name, submitted_at, is_late, grade, feedback, graded_by, graded_at |
 | materials | id, batch_id, title, description, kind, file, file_name, url, uploaded_by, created_at |
+| class_docs | id, kind (outline, rules), scope (batch, course, all), batch_id, course_id, title, note, file, file_name, uploaded_by, created_at |
 | recordings | id, batch_id, title, url, recorded_on, created_by, created_at |
 | tutorials | id, title, body, course_id, file, file_name, url, uploaded_by, created_at |
 | tutorial_submissions | id, tutorial_id, student_id, text_answer, file, file_name, submitted_at |
@@ -155,6 +156,10 @@ Key facts: `batches.teacher_id` is the single permanent teacher; `batches.meet_l
 | GET | `/api/materials/<int:mid>/file` | perm=M_PERM | l_mat_file | learning.py |
 | DELETE | `/api/materials/<int:mid>` | admin, teacher, perm=classroom | l_mat_del | learning.py |
 | POST | `/api/batches/<int:bid>/recordings` | admin, teacher, perm=add_recordings | l_rec_add | learning.py |
+| GET | `/api/class-docs` | perm={student: materials, teacher: classroom, admin: classroom} | cd_list | classdocs.py |
+| POST | `/api/class-docs` | admin, perm=classroom | cd_add | classdocs.py |
+| GET | `/api/class-docs/<int:did>/file` | perm={student: materials, teacher: classroom, admin: classroom} | cd_file | classdocs.py |
+| DELETE | `/api/class-docs/<int:did>` | admin, perm=classroom | cd_delete | classdocs.py |
 | GET | `/api/recordings` | perm={student: recordings, teacher: classroom, admin: classroom} | l_rec_list | learning.py |
 | DELETE | `/api/recordings/<int:rid>` | admin, teacher, perm=add_recordings | l_rec_del | learning.py |
 | POST | `/api/tutorials` | admin, teacher, perm=create_tutorials | l_tut_add | learning.py |

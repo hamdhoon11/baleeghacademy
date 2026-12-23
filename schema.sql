@@ -692,6 +692,21 @@ CREATE TABLE IF NOT EXISTS test_paper_comments (
 );
 CREATE INDEX IF NOT EXISTS idx_test_paper_comments_paper ON test_paper_comments(paper_id);
 
+-- v0.8.84: Classroom -> Outline and rules (classdocs.py). Uploaded by the office; read by the teachers and active students of the batches it is for.
+CREATE TABLE IF NOT EXISTS class_docs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL CHECK (kind IN ('outline','rules')),
+  scope TEXT NOT NULL CHECK (scope IN ('batch','course','all')),
+  batch_id INTEGER REFERENCES batches(id),    -- only for scope 'batch'
+  course_id INTEGER REFERENCES courses(id),   -- only for scope 'course'
+  title TEXT NOT NULL,
+  note TEXT,
+  file TEXT NOT NULL,
+  file_name TEXT,
+  uploaded_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- v0.8.60: Interest list (interest.py). People who want to join a batch, noted before they apply or are enrolled. A reference only.
 CREATE TABLE IF NOT EXISTS interest_list (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

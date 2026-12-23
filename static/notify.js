@@ -48,7 +48,7 @@
   const focusIn = () => { const p = $("#npanel"); if (!p) return; const f = p.querySelector("h2[tabindex], button, input, select, textarea"); (f || p).focus(); };
   // Session 15: a link is "tab" or "tab:id". Old plain-tab links keep working.
   function openLink(link, kind) {
-    const [tab, raw] = String(link || "").split(":"), id = +raw || null;
+    const [tab, raw, part] = String(link || "").split(":"), id = +raw || null;
     if (!tab || !S.user || !(S.user.tabs || []).includes(tab)) return;
     const extra = {};
     if (tab === "assignments" && id) extra.aid = id;
@@ -62,7 +62,7 @@
     if (tab === "classroom" && id) {
       if (S.user.role === "teacher" && (S.mine || []).some(b => b.id === id)) { S.sb = id; sessionStorage.setItem("sb", id); }
       else S.cb = id;
-      S.ct = /^class_/.test(kind || "") ? "schedule" : "attendance";
+      S.ct = part === "docs" ? "class_docs" : /^class_/.test(kind || "") ? "schedule" : "attendance";
     }
     openTab(tab, extra);
   }

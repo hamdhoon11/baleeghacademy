@@ -65,6 +65,7 @@ PLAN = {
     # v0.8.73 test papers: a removed teacher's papers move to the admin who removes them (the academy keeps its exam papers); the head
     # teacher's comments and reviews stay without the name
     ("test_papers", "teacher_id"): OWNER, ("test_papers", "reviewed_by"): NULL, ("test_paper_files", "uploaded_by"): NULL, ("test_paper_comments", "user_id"): NULL,
+    ("class_docs", "uploaded_by"): NULL,   # v0.8.84
     # v0.8.85 final tests: a removed student's access, messages and test log go; what a removed admin or invigilator did stays without the name
     ("final_test_students", "student_id"): DELETE, ("final_test_messages", "student_id"): DELETE, ("final_test_events", "student_id"): DELETE,
     ("final_test_invigilators", "user_id"): DELETE, ("final_test_students", "granted_by"): NULL, ("final_test_messages", "user_id"): NULL,

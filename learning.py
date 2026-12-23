@@ -8,7 +8,7 @@ Times are Maldives time (UTC+5, no daylight saving).
 """
 import os, re, uuid, datetime as dt
 from urllib.parse import urlparse
-import common, substitutions
+import classdocs, common, substitutions
 import settings_schema as SS
 from flask import abort, jsonify, request, send_from_directory, g
 
@@ -946,6 +946,9 @@ def register(app, c):
         audit("delete_material", "material", mid, m["title"], batch_id=m["batch_id"]); db().commit()
         return jsonify(ok=True)
 
+    # ---------- course outline, rules and regulations (v0.8.84) ----------
+    class_docs = classdocs.register(app, c, my_batches, save_file, rm, send_private)
+
     # ---------- class recordings (Session 5) ----------
     # A teacher (own batches) or admin adds a Google Drive link with a title and the class date. Students of that batch open it.
     # Whether it can be downloaded depends on the Drive sharing setting; the portal only holds the link.
@@ -1343,6 +1346,8 @@ def register(app, c):
             {"kind": kind, "title": r[title], "file_name": r["file_name"], "date": (r[when] or "")[:10], "path": path.format(**r),
              "where": f"{r['course_name']} {r['batch_code']}".strip() if where and r.get("course_name") else ""} for r in rs)
         B = "JOIN batches b ON b.id={}.batch_id JOIN courses c ON c.id=b.course_id"
+        if can("materials" if u["role"] == "student" else "classroom"):   # v0.8.84
+            add("class_doc", [{**dict(r), "batch_code": r["batch_code"] or ""} for r in class_docs(my_batches())], "/class-docs/{id}/file")
         if u["role"] == "student":
             act = "(SELECT batch_id FROM enrollments WHERE student_id=? AND status='active')"
             if can("materials"):
