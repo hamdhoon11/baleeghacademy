@@ -43,6 +43,7 @@ LABELS = {"users": "Teacher and student accounts", "students": "Student profiles
           "push_subs": "Phones with pop-up notifications on",   # v0.8.70
           "office_notes": "Office notes",   # v0.8.76
           "test_papers": "Test papers", "test_paper_files": "Test paper files", "test_paper_comments": "Test paper comments",   # v0.8.73
+          "class_docs": "Course outlines and rules",   # v0.8.84
           "removal_requests": "Deletion and void requests"}   # v0.8.77
 
 

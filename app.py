@@ -799,7 +799,7 @@ def create_app(config=None):
             audit("delete_course", "course", cid, c["name"], course_id=cid); db().commit()
         except dbx.IntegrityError:
             db().rollback()
-            return err("This course has batches, applications or other records. Set its status to Closed instead.", 409)
+            return err("This course has batches, applications, a course outline or other records. Set its status to Closed instead.", 409)
         return jsonify(ok=True)
 
     # ---------- batches ----------
@@ -992,7 +992,7 @@ def create_app(config=None):
             audit("delete_batch", "batch", bid, b["code"], batch_id=bid); db().commit()
         except dbx.IntegrityError:
             db().rollback()
-            return err("This batch has students, classes, assignments, applications, an interest list or notice board posts. Set its status to Closed instead.", 409)
+            return err("This batch has students, classes, assignments, applications, an interest list, notice board posts or its own course outline or rules. Set its status to Closed instead.", 409)
         return jsonify(ok=True)
 
     @app.get("/api/batches/<int:bid>/students")

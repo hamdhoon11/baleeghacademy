@@ -18,6 +18,7 @@ REFS = (
     ("learning", "Assignment file", "assignments", "attachment", "title", "created_at"),
     ("learning", "Student submission", "submissions", "file", "COALESCE(file_name, file)", "submitted_at"),
     ("learning", "Class material", "materials", "file", "title", "created_at"),
+    ("learning", "Course outline or rules", "class_docs", "file", "title", "created_at"),   # v0.8.84
     ("learning", "Tutorial file", "tutorials", "file", "title", "created_at"),
     ("learning", "Tutorial answer", "tutorial_submissions", "file", "COALESCE(file_name, file)", "submitted_at"),
     ("receipts", "Expense receipt", "expenses", "receipt_file", "COALESCE(receipt_name, receipt_file)", "created_at"),

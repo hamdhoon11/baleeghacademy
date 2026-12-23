@@ -32,6 +32,7 @@ LABELS = {
     "payment_reverse": "Payment reversed", "expense_delete": "Expense deleted", "teacher_payment_void": "Teacher payment voided",
     "delete_user": "Person deleted", "delete_course": "Course deleted", "delete_batch": "Batch deleted", "delete_enrollment": "Enrollment deleted",
     "delete_assignment": "Assignment deleted", "delete_material": "Material deleted", "delete_recording": "Recording deleted",
+    "delete_class_doc": "Course outline or rules deleted",
     "delete_tutorial": "Tutorial deleted", "delete_id_files": "ID copies deleted", "expense_category_delete": "Expense category deleted",
     "recurring_expense_delete": "Monthly expense deleted", "family_remove_member": "Removed from a family", "discount_end": "Discount ended",
     "interest_delete": "Removed from the interest list", "office_doc_delete": "Office document deleted", "office_member_remove": "Removed from an office chat",
