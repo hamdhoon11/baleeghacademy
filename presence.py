@@ -220,7 +220,7 @@ def register(app, c):
     def people(now):
         fl = flags(now)
         out, counts = [], {"online": 0, "away": 0, "offline": 0, "suspended": 0, "paused": 0, "disabled": 0, "warnings": 0}
-        by_role = {k: {"online": 0, "total": 0} for k in ("admin", "teacher", "student")}
+        by_role = {k: {"online": 0, "total": 0} for k in ("admin", "teacher", "student", "invigilator")}
         sup = set(c.super_ids())
         for r in c.rows("SELECT id, full_name, login_id, role, is_active, permissions, last_seen_at, last_login_at, signed_out_at, last_ip, last_agent,"
                         " suspended_at, suspend_reason, paused_until, pause_reason, account_message FROM users ORDER BY full_name"):
@@ -331,7 +331,7 @@ def register(app, c):
         if bad: return bad
         d = request.get_json(silent=True) or {}
         role = d.get("role") or ""
-        if role not in ("", "student", "teacher", "admin"): return c.err("Unknown role")
+        if role not in ("", "student", "teacher", "admin", "invigilator"): return c.err("Unknown role")
         now, reason = c.utc_stamp(), clean(d.get("reason"), 300)
         sql, args = "UPDATE users SET token_version=COALESCE(token_version,0)+1, signed_out_at=? WHERE id<>?", [now, g.user["id"]]
         if role: sql += " AND role=?"; args.append(role)

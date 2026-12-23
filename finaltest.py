@@ -1,0 +1,583 @@
+"""v0.8.84: Final tests. An admin sets a test up, gives students access and chooses the invigilator, who watches the test live.
+
+Who does what
+  Admin (area "final_test")  makes the test (Classroom -> Final test): link, date, time, length, rules, camera, invigilators; ticks which students
+                             have access; can watch any test, add time, end it, read the log.
+  Invigilator (own role)     sees only the tests an admin gave them, and watches those. No other part of the portal answers them (app.auth).
+  Student                    sees the final tests of their batches. A test opens only when an admin has given THEM access to it.
+  Teacher                    sees the tests of their own batches and who has access. Never the link.
+
+Times. Everyone has the same start and end: start, start + length + time added for everyone (+ time added for that student). Entering late gives no
+extra time. The area opens `early_min` before the start; nobody new enters later than `late_min` after it (the invigilator can let one in); after the
+end there are `handin_min` minutes to press Submit, then it closes. "End the test" moves the end to now. The server decides every step; the page
+only shows it. The link is sent to a student only between the start and the close, and (when the camera is required) while their camera is on.
+
+Camera. The picture goes straight from the student's browser to the invigilator's (WebRTC); the portal only passes the short connection notes
+(final_test_signals). NOTHING IS RECORDED. When a network blocks the direct connection the student's page sends a small still picture every few
+seconds instead; only the newest is kept (final_test_students.frame) and it is emptied when the student finishes or the test closes.
+
+  GET    /api/final-tests?batch_id=                    the tests this person may see (all roles)
+  POST   /api/final-tests                              admin: make a test
+  GET    /api/final-tests/options                      admin: batches, invigilators and the standard rules, for the form
+  GET    /api/final-tests/<id>                         admin, the batch's teacher: settings, who has access, the log
+  PATCH  /api/final-tests/<id>                         admin
+  DELETE /api/final-tests/<id>                         admin
+  POST   /api/final-tests/<id>/access                  admin: {student_ids, on}
+  POST   /api/final-tests/<id>/reopen                  admin: undo "End the test"
+  -- the invigilator's room (admin with the area, or an invigilator of this test)
+  GET    /api/final-tests/<id>/monitor?peer=&after=    everything on the screen, and the connection notes for this page
+  POST   /api/final-tests/<id>/students/<sid>/action   {action: remove | allow | add_time | hand_down, minutes, reason}
+  GET    /api/final-tests/<id>/students/<sid>/frame    the newest still picture
+  POST   /api/final-tests/<id>/add-time                {minutes}: for everyone
+  POST   /api/final-tests/<id>/end
+  -- the student's test area
+  POST   /api/final-tests/<id>/enter                   {client, accept_rules}
+  POST   /api/final-tests/<id>/beat                    {client, cam, mic, away, hand, after}: every few seconds; answers with the state of the test
+  POST   /api/final-tests/<id>/frame                   {client, image}
+  POST   /api/final-tests/<id>/finish                  {client}
+  -- both
+  POST   /api/final-tests/<id>/messages                {body, student_id}
+  POST   /api/final-tests/<id>/signal                  {peer, to, kind, data}
+"""
+import base64
+import datetime as dt
+import re
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+from flask import Response, g, jsonify, request
+
+AREA = "final_test"
+FMT = "%Y-%m-%d %H:%M:%S"
+UTC = dt.timezone.utc
+MVT = dt.timezone(dt.timedelta(hours=5))
+ONLINE_SECONDS = 20          # a student not heard from for this long shows as "No connection"
+MAX_FRAME = 60_000           # bytes of one still picture
+MAX_SIGNAL = 30_000
+SIGNAL_SECONDS = 120         # connection notes older than this are useless
+CLIENT = re.compile(r"^[A-Za-z0-9]{8,40}$")
+ENROLLED = "('active','completed')"
+STUN = ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"]
+
+
+def embed_url(url):
+    """Google Forms allows itself inside another page only with embedded=true."""
+    p = urlsplit(url)
+    if p.netloc.lower() == "docs.google.com" and p.path.startswith("/forms/"):
+        q = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if k not in ("embedded", "usp")] + [("embedded", "true")]
+        return urlunsplit((p.scheme, p.netloc, p.path, urlencode(q), ""))
+    return url
+
+
+def register(app, c, now, setting):
+    """now() -> timezone-aware datetime; setting(key) -> the saved value or its default."""
+    db, rows, one, audit, err, auth = c.db, c.rows, c.one, c.audit, c.err, c.auth
+    ADMIN = auth("admin", perm=AREA)
+    STAFF = auth("admin", "invigilator", perm={"admin": AREA})
+    STUDENT = auth("student")
+
+    # ---------- times ----------
+    def utcnow(): return now().astimezone(UTC).replace(microsecond=0)
+    def text(d): return d.astimezone(UTC).strftime(FMT)
+    def parse(s): return dt.datetime.strptime(s, FMT).replace(tzinfo=UTC)
+    def mins(n): return dt.timedelta(minutes=int(n or 0))
+    def ts(d): return int(d.timestamp())
+    def local(d): return d.astimezone(MVT).strftime("%d %b %Y, %H:%M")
+
+    def clock(T, st=None):
+        """opens, starts, ends, closes for the whole test, or for one student (with their own extra time)."""
+        s = parse(T["starts_at"])
+        e = s + mins(T["duration_min"]) + mins(T["extra_min"]) + mins(st["extra_min"] if st else 0)
+        if T["ended_at"]: e = min(e, parse(T["ended_at"]))
+        return {"opens": s - mins(T["early_min"]), "starts": s, "ends": e, "closes": e + mins(T["handin_min"])}
+
+    def phase(k, n=None):
+        n = n or utcnow()
+        if n >= k["closes"]: return "over"
+        if n >= k["ends"]: return "handin"
+        if n >= k["starts"]: return "running"
+        return "waiting" if n >= k["opens"] else "early"
+
+    def times(k): return {f"{x}_at": ts(v) for x, v in k.items()}
+
+    # ---------- reading ----------
+    TQ = ("SELECT t.*, b.code AS batch_code, b.teacher_id, c.name AS course_name, c.level AS course_level FROM final_tests t "
+          "JOIN batches b ON b.id=t.batch_id JOIN courses c ON c.id=b.course_id")
+
+    def test(tid): return one(TQ + " WHERE t.id=?", (tid,))
+    def row(tid, sid): return one("SELECT * FROM final_test_students WHERE test_id=? AND student_id=?", (tid, sid))
+
+    def invigilators(tid):
+        return rows("SELECT u.id,u.full_name FROM final_test_invigilators i JOIN users u ON u.id=i.user_id WHERE i.test_id=? ORDER BY u.full_name", (tid,))
+
+    def watch(tid):
+        """The test when this person may watch it (STAFF routes), else None. A test someone may not see does not exist for them."""
+        T = test(tid)
+        if T and (g.user["role"] == "admin" or one("SELECT 1 AS x FROM final_test_invigilators WHERE test_id=? AND user_id=?", (tid, g.user["id"]))): return T
+
+    def mine(tid):
+        """(test, this student's row) or (None, None): in the batch, or already given access."""
+        T = test(tid)
+        if not T or not one(f"SELECT 1 AS x FROM enrollments WHERE student_id=? AND batch_id=? AND status IN {ENROLLED}", (g.user["id"], T["batch_id"])): return None, None
+        return T, row(tid, g.user["id"])
+
+    def event(tid, sid, kind, detail=None, by=None):
+        db().execute("INSERT INTO final_test_events(test_id,student_id,kind,detail,by_user,at) VALUES(?,?,?,?,?,?)", (tid, sid, kind, detail, by, text(utcnow())))
+
+    def close_out(T):
+        """After the close: whoever is still inside counts as finished; the still pictures and connection notes go. Commits only when needed."""
+        n = utcnow()
+        if n < clock(T)["closes"]: return
+        done = False
+        for r in rows("SELECT * FROM final_test_students WHERE test_id=? AND (status='in' OR frame IS NOT NULL)", (T["id"],)):
+            k = clock(T, r)
+            if n < k["closes"]: continue   # this student has extra time
+            if r["status"] == "in":
+                db().execute("UPDATE final_test_students SET status='finished', finished_at=?, client_id=NULL, frame=NULL, hand=0, away=0, cam=0, mic=0 WHERE test_id=? AND student_id=? AND status='in'",
+                             (text(k["closes"]), T["id"], r["student_id"]))
+                event(T["id"], r["student_id"], "time_up")
+            else: db().execute("UPDATE final_test_students SET frame=NULL WHERE test_id=? AND student_id=?", (T["id"], r["student_id"]))
+            done = True
+        if done:
+            db().execute("DELETE FROM final_test_signals WHERE test_id=?", (T["id"],)); db().commit()
+
+    def rules_of(T): return (T["rules"] or "").strip() or setting("final_test_rules")
+
+    def card(T, st=None):
+        """What everyone who may see the test gets about it (never the link)."""
+        k = clock(T, st)
+        return {"id": T["id"], "title": T["title"], "batch_id": T["batch_id"], "batch_code": T["batch_code"], "course_name": T["course_name"], "course_level": T["course_level"],
+                "duration_min": T["duration_min"], "camera": T["camera"], "mic": bool(T["mic"]), "handin_min": T["handin_min"], "late_min": T["late_min"], "early_min": T["early_min"],
+                "phase": phase(k), "ended": bool(T["ended_at"]), "invigilators": [i["full_name"] for i in invigilators(T["id"])], **times(k)}
+
+    # ---------- the list ----------
+    @app.get("/api/final-tests")
+    @auth("admin", "teacher", "student", "invigilator", perm={"admin": AREA, "teacher": "classroom"})
+    def ft_list():
+        u, w, a = g.user, [], []
+        if u["role"] == "teacher":
+            ids = sorted(app.extensions["teacher_batches"](u["id"])) or [0]
+            w.append(f"t.batch_id IN ({','.join('?' * len(ids))})"); a += ids
+        elif u["role"] == "student":
+            w.append(f"t.batch_id IN (SELECT batch_id FROM enrollments WHERE student_id=? AND status IN {ENROLLED})"); a.append(u["id"])
+        elif u["role"] == "invigilator":
+            w.append("t.id IN (SELECT test_id FROM final_test_invigilators WHERE user_id=?)"); a.append(u["id"])
+        bid = request.args.get("batch_id", type=int)
+        if bid: w.append("t.batch_id=?"); a.append(bid)
+        out = []
+        for T in rows(TQ + (" WHERE " + " AND ".join(w) if w else "") + " ORDER BY t.starts_at DESC, t.id DESC LIMIT 200", a):
+            close_out(T)
+            if u["role"] == "student":
+                st = row(T["id"], u["id"])
+                x = card(T, st); x["rules"] = rules_of(T); x.update(access=bool(st), status=st["status"] if st else None)
+            else:
+                x = card(T)
+                x["counts"] = {r["status"]: r["n"] for r in rows("SELECT status, COUNT(*) AS n FROM final_test_students WHERE test_id=? GROUP BY status", (T["id"],))}
+                if u["role"] == "admin": x["has_link"] = bool(T["test_url"])
+            out.append(x)
+        return jsonify(tests=out, now=ts(utcnow()), rules=setting("final_test_rules"), can_manage=u["role"] == "admin")
+
+    # ---------- setting a test up (admins) ----------
+    @app.get("/api/final-tests/options")
+    @ADMIN
+    def ft_options():
+        return jsonify(batches=rows("SELECT b.id,b.code,b.status,b.test_date,b.test_time,c.name AS course_name FROM batches b JOIN courses c ON c.id=b.course_id ORDER BY b.id DESC"),
+                       invigilators=rows("SELECT id,full_name FROM users WHERE role='invigilator' AND is_active=1 ORDER BY full_name"), rules=setting("final_test_rules"))
+
+    NUMS = {"duration_min": ("Length of the test", 5, 360, 60), "early_min": ("Opens before the start", 0, 120, 15), "late_min": ("Latest entry", 0, 360, 15), "handin_min": ("Time to press Submit", 0, 30, 2)}
+
+    def fields(d, old=None):
+        """(values, None) or (None, message). old=None: a new test."""
+        out, new = {}, old is None
+        if new or "title" in d:
+            v = re.sub(r"\s+", " ", str(d.get("title") or "")).strip()
+            if not v: return None, "Give the test a title"
+            out["title"] = v[:160]
+        if new:
+            try: b = int(d.get("batch_id"))
+            except (TypeError, ValueError): return None, "Choose the batch"
+            if not one("SELECT id FROM batches WHERE id=?", (b,)): return None, "Batch not found"
+            out["batch_id"] = b
+        if new or "date" in d or "time" in d:
+            try: s = dt.datetime.strptime(f"{d.get('date')} {d.get('time')}", "%Y-%m-%d %H:%M").replace(tzinfo=MVT)
+            except ValueError: return None, "Enter the date and the start time"
+            out["starts_at"] = text(s)
+            if (new or out["starts_at"] != old["starts_at"]) and s < now() - dt.timedelta(minutes=5): return None, "The start time is in the past"
+        for k, (label, lo, hi, dflt) in NUMS.items():
+            if not new and k not in d: continue
+            v = d.get(k)
+            if v in (None, ""): v = dflt
+            try: v = int(v)
+            except (TypeError, ValueError): return None, f"{label}: enter a whole number"
+            if not lo <= v <= hi: return None, f"{label}: must be between {lo} and {hi} minutes"
+            out[k] = v
+        if new or "camera" in d:
+            out["camera"] = d.get("camera") or "required"
+            if out["camera"] not in ("required", "optional", "off"): return None, "Choose required, optional or off for the camera"
+        for k, dflt in (("mic", 0), ("embed", 1)):
+            if new or k in d: out[k] = 1 if d.get(k, dflt) in (1, True, "1", "true") else 0
+        if new or "rules" in d:
+            r = str(d.get("rules") or "").strip()
+            if len(r) > 4000: return None, "The rules are too long"
+            out["rules"] = None if not r or r == setting("final_test_rules") else r
+        if new or "test_url" in d:
+            v = str(d.get("test_url") or "").strip()
+            if v and (not re.match(r"^https://[^\s/]+\.[^\s]+$", v) or len(v) > 1500): return None, "The test link must start with https://"
+            if v and urlsplit(v).netloc.lower() == request.host.lower(): return None, "The test link must be the link to the test, not to this portal"
+            if re.match(r"^https://docs\.google\.com/forms/.*/edit([?#]|$)", v): return None, "This is the link for editing the form. In Google Forms press Send (or Publish), copy the link for students and paste that."
+            out["test_url"] = v or None
+        url, emb = out.get("test_url", old and old["test_url"]), out.get("embed", old["embed"] if old else 1)
+        if url and emb and urlsplit(url).netloc.lower() == "forms.gle":
+            return None, "A short forms.gle link cannot be shown inside the test area. Open it, copy the long address that starts with https://docs.google.com/forms/ and paste that, or choose to open the test in a new tab."
+        return out, None
+
+    def set_invigilators(T, ids, starts):
+        """Replaces the invigilators; tells the new ones. Returns an error message or None. Does not commit."""
+        try: ids = sorted({int(i) for i in ids or []})
+        except (TypeError, ValueError): return "Invigilator not found"
+        ok = {r["id"] for r in rows("SELECT id FROM users WHERE role='invigilator' AND is_active=1")}
+        had = {r["user_id"] for r in rows("SELECT user_id FROM final_test_invigilators WHERE test_id=?", (T,))}
+        if any(i not in ok and i not in had for i in ids): return "Invigilator not found"
+        for i in had - set(ids): db().execute("DELETE FROM final_test_invigilators WHERE test_id=? AND user_id=?", (T, i))
+        for i in set(ids) - had: db().execute("INSERT INTO final_test_invigilators(test_id,user_id) VALUES(?,?)", (T, i))
+        x = one("SELECT title FROM final_tests WHERE id=?", (T,))
+        c.notify(set(ids) - had, "final_test", f"You are the invigilator: {x['title']}", f"Starts {local(starts)}", f"final_test:{T}")
+        return None
+
+    @app.post("/api/final-tests")
+    @ADMIN
+    def ft_add():
+        d = request.get_json(silent=True) or {}
+        v, m = fields(d)
+        if m: return err(m)
+        tid = db().execute(f"INSERT INTO final_tests({','.join(v)},created_by,created_at) VALUES({','.join('?' * (len(v) + 2))})", (*v.values(), g.user["id"], text(utcnow()))).lastrowid
+        m = set_invigilators(tid, d.get("invigilator_ids"), parse(v["starts_at"]))
+        if m: db().rollback(); return err(m)
+        audit("final_test_add", "final_test", tid, f"{v['title']}, {local(parse(v['starts_at']))}", batch_id=v["batch_id"]); db().commit()
+        return jsonify(id=tid), 201
+
+    @app.get("/api/final-tests/<int:tid>")
+    @auth("admin", "teacher", perm={"admin": AREA, "teacher": "classroom"})
+    def ft_get(tid):
+        T, adm = test(tid), g.user["role"] == "admin"
+        if not T or not (adm or T["batch_id"] in app.extensions["teacher_batches"](g.user["id"])): return err("Final test not found", 404)
+        close_out(T)
+        x = card(T)
+        people = rows("SELECT u.id,u.full_name,u.login_id,s.status,s.granted_at,s.entered_at,s.finished_at,s.away_count,s.extra_min,(s.student_id IS NOT NULL) AS access FROM users u "
+                      "LEFT JOIN final_test_students s ON s.student_id=u.id AND s.test_id=? WHERE s.student_id IS NOT NULL OR u.id IN "
+                      f"(SELECT student_id FROM enrollments WHERE batch_id=? AND status IN {ENROLLED}) ORDER BY u.full_name", (tid, T["batch_id"]))
+        for p in people: p["access"] = bool(p["access"])
+        x.update(students=people, can_manage=adm, rules=rules_of(T), extra_min=T["extra_min"])
+        if adm:
+            s = parse(T["starts_at"]).astimezone(MVT)
+            x.update(test_url=T["test_url"], embed=bool(T["embed"]), own_rules=bool(T["rules"]), date=s.strftime("%Y-%m-%d"), time=s.strftime("%H:%M"),
+                     invigilator_ids=[i["id"] for i in invigilators(tid)], events=events(tid, 0, 500))
+        return jsonify(x)
+
+    @app.patch("/api/final-tests/<int:tid>")
+    @ADMIN
+    def ft_edit(tid):
+        T = test(tid)
+        if not T: return err("Final test not found", 404)
+        d = request.get_json(silent=True) or {}
+        v, m = fields(d, T)
+        if m: return err(m)
+        ch = {k: x for k, x in v.items() if x != T[k]}
+        if ch: db().execute(f"UPDATE final_tests SET {','.join(k + '=?' for k in ch)}, updated_at=? WHERE id=?", (*ch.values(), text(utcnow()), tid))
+        if "invigilator_ids" in d:
+            m = set_invigilators(tid, d["invigilator_ids"], parse(v.get("starts_at", T["starts_at"])))
+            if m: db().rollback(); return err(m)
+        if "starts_at" in ch:
+            who = [r["student_id"] for r in rows("SELECT student_id FROM final_test_students WHERE test_id=? AND status='allowed'", (tid,))] + [i["id"] for i in invigilators(tid)]
+            c.notify(who, "final_test", f"New time: {v.get('title', T['title'])}", f"The test now starts {local(parse(ch['starts_at']))}", f"final_test:{tid}")
+        audit("final_test_update", "final_test", tid, "; ".join("test link changed" if k == "test_url" else "rules changed" if k == "rules" else f"{k}: {T[k]} -> {ch[k]}" for k in ch) or "no change", batch_id=T["batch_id"])
+        db().commit()
+        return jsonify(ok=True)
+
+    @app.delete("/api/final-tests/<int:tid>")
+    @ADMIN
+    def ft_delete(tid):
+        T = test(tid)
+        if not T: return err("Final test not found", 404)
+        if phase(clock(T)) in ("running", "handin"): return err("This test is running. End it first.", 409)
+        for t in ("signals", "messages", "events", "students", "invigilators"): db().execute(f"DELETE FROM final_test_{t} WHERE test_id=?", (tid,))
+        db().execute("DELETE FROM final_tests WHERE id=?", (tid,))
+        audit("final_test_delete", "final_test", tid, T["title"], batch_id=T["batch_id"]); db().commit()
+        return jsonify(ok=True)
+
+    @app.post("/api/final-tests/<int:tid>/access")
+    @ADMIN
+    def ft_access(tid):
+        T = test(tid)
+        if not T: return err("Final test not found", 404)
+        d = request.get_json(silent=True) or {}
+        try: ids = {int(i) for i in d.get("student_ids") or []}
+        except (TypeError, ValueError): return err("Student not found")
+        if not ids: return err("Choose at least one student")
+        have = {r["student_id"]: r for r in rows("SELECT * FROM final_test_students WHERE test_id=?", (tid,))}
+        if d.get("on"):
+            allowed = {r["student_id"] for r in rows(f"SELECT student_id FROM enrollments WHERE batch_id=? AND status IN {ENROLLED}", (T["batch_id"],))}
+            if ids - allowed - set(have): return err("Only students of this batch can be given access")
+            new = ids - set(have)
+            for i in new: db().execute("INSERT OR IGNORE INTO final_test_students(test_id,student_id,granted_by,granted_at) VALUES(?,?,?,?)", (tid, i, g.user["id"], text(utcnow())))
+            c.notify(new, "final_test", f"Final test: {T['title']}", f"You have been given access. It starts {local(parse(T['starts_at']))}. Read the rules before the day.", f"final_test:{tid}")
+        else:
+            new = ids & set(have)
+            if any(have[i]["status"] == "in" for i in new): return err("A student who is in the test now can only be removed from the invigilator's room", 409)
+            if any(have[i]["entered_at"] for i in new): return err("A student who has taken the test stays on its record", 409)
+            for i in new: db().execute("DELETE FROM final_test_students WHERE test_id=? AND student_id=?", (tid, i))
+        for i in sorted(new): audit("final_test_access" if d.get("on") else "final_test_access_removed", "final_test", tid, f"student {i}", batch_id=T["batch_id"])
+        db().commit()
+        return jsonify(ok=True, changed=len(new))
+
+    @app.post("/api/final-tests/<int:tid>/reopen")
+    @ADMIN
+    def ft_reopen(tid):
+        T = test(tid)
+        if not T: return err("Final test not found", 404)
+        if not T["ended_at"]: return err("This test has not been ended", 409)
+        if utcnow() >= clock({**T, "ended_at": None})["ends"]: return err("The time of this test is over. Add a new test instead.", 409)
+        db().execute("UPDATE final_tests SET ended_at=NULL, ended_by=NULL WHERE id=?", (tid,))
+        event(tid, None, "reopened", by=g.user["id"]); audit("final_test_reopen", "final_test", tid, T["title"], batch_id=T["batch_id"]); db().commit()
+        return jsonify(ok=True)
+
+    # ---------- the invigilator's room ----------
+    def events(tid, after, limit):
+        e = rows("SELECT e.id,e.student_id,e.kind,e.detail,e.at,s.full_name AS student,b.full_name AS by_name FROM final_test_events e LEFT JOIN users s ON s.id=e.student_id "
+                 "LEFT JOIN users b ON b.id=e.by_user WHERE e.test_id=? AND e.id>? ORDER BY e.id DESC LIMIT ?", (tid, after, limit))
+        return e[::-1]
+
+    def take_signals(tid, peer):
+        """The connection notes waiting for one page. Read once. Does not commit."""
+        s = rows("SELECT id,from_peer,kind,data FROM final_test_signals WHERE test_id=? AND to_peer=? ORDER BY id", (tid, peer))
+        if s: db().execute(f"DELETE FROM final_test_signals WHERE id IN ({','.join('?' * len(s))})", [x["id"] for x in s])
+        return [{"from": x["from_peer"], "kind": x["kind"], "data": x["data"]} for x in s]
+
+    def ice():
+        out = [{"urls": STUN}]
+        if setting("turn_url"): out.append({"urls": [u.strip() for u in setting("turn_url").split(",") if u.strip()], "username": setting("turn_username"), "credential": setting("turn_credential")})
+        return out
+
+    @app.get("/api/final-tests/<int:tid>/monitor")
+    @STAFF
+    def ft_monitor(tid):
+        T = watch(tid)
+        if not T: return err("Final test not found", 404)
+        close_out(T)
+        n, peer = utcnow(), request.args.get("peer") or ""
+        seen = text(n - dt.timedelta(seconds=ONLINE_SECONDS))
+        ss = rows("SELECT s.student_id AS id,u.full_name,u.login_id,s.status,s.entered_at,s.finished_at,s.last_seen_at,s.extra_min,s.cam,s.mic,s.away,s.away_count,s.hand,s.client_id,s.late_ok,"
+                  "CASE WHEN s.frame IS NULL THEN NULL ELSE s.frame_at END AS frame_at FROM final_test_students s JOIN users u ON u.id=s.student_id WHERE s.test_id=? ORDER BY u.full_name", (tid,))
+        for s in ss:
+            s["online"] = s["status"] == "in" and (s["last_seen_at"] or "") >= seen
+            s["ends_at"] = ts(clock(T, s)["ends"])
+            for k in ("cam", "mic", "away", "hand", "late_ok"): s[k] = bool(s[k])
+        sig = take_signals(tid, peer) if peer.startswith(f"v:{g.user['id']}:") else []
+        if sig: db().commit()
+        after, aev = request.args.get("after", 0, type=int), request.args.get("after_event", 0, type=int)
+        msgs = rows("SELECT m.id,m.student_id,m.from_staff,m.body,m.at,u.full_name AS author,s.full_name AS student FROM final_test_messages m LEFT JOIN users u ON u.id=m.user_id "
+                    "LEFT JOIN users s ON s.id=m.student_id WHERE m.test_id=? AND m.id>? ORDER BY m.id LIMIT 300", (tid, after))
+        return jsonify(test=card(T), now=ts(n), students=ss, messages=msgs, events=events(tid, aev, 200), signals=sig, ice=ice())
+
+    @app.post("/api/final-tests/<int:tid>/students/<int:sid>/action")
+    @STAFF
+    def ft_action(tid, sid):
+        T = watch(tid); st = row(tid, sid) if T else None
+        if not st: return err("Student not found in this test", 404)
+        d = request.get_json(silent=True) or {}
+        a, me = d.get("action"), g.user["id"]
+        W = " WHERE test_id=? AND student_id=?"
+        if a == "remove":
+            if st["status"] == "removed": return jsonify(ok=True)
+            why = str(d.get("reason") or "").strip()[:300]
+            if not why: return err("Write the reason")
+            db().execute("UPDATE final_test_students SET status='removed', client_id=NULL, frame=NULL, cam=0, mic=0, hand=0, away=0, finished_at=?" + W, (text(utcnow()), tid, sid))
+            event(tid, sid, "removed", why, me); audit("final_test_remove", "final_test", tid, f"student {sid}: {why}", batch_id=T["batch_id"])
+        elif a == "allow":   # after "removed", "finished" by mistake, or too late to enter
+            if st["status"] == "in": return err("This student is already in the test", 409)
+            db().execute("UPDATE final_test_students SET status='allowed', late_ok=1, finished_at=NULL" + W, (tid, sid))
+            event(tid, sid, "allowed", None, me); audit("final_test_allow", "final_test", tid, f"student {sid}", batch_id=T["batch_id"])
+            c.notify([sid], "final_test", f"You can enter the test: {T['title']}", "The invigilator has let you in.", f"final_test:{tid}")
+        elif a == "add_time":
+            m = minutes(d)
+            if not m: return err("Enter 1 to 120 minutes")
+            if st["extra_min"] + m > 240: return err("That is too much extra time")
+            db().execute("UPDATE final_test_students SET extra_min=extra_min+?" + W, (m, tid, sid))
+            event(tid, sid, "time_added", str(m), me); audit("final_test_time", "final_test", tid, f"student {sid}: {m} minutes added", batch_id=T["batch_id"])
+        elif a == "hand_down": db().execute("UPDATE final_test_students SET hand=0" + W, (tid, sid))
+        else: return err("Unknown action")
+        db().commit()
+        return jsonify(ok=True)
+
+    def minutes(d):
+        try: m = int(d.get("minutes"))
+        except (TypeError, ValueError): return None
+        return m if 1 <= m <= 120 else None
+
+    @app.get("/api/final-tests/<int:tid>/students/<int:sid>/frame")
+    @STAFF
+    def ft_frame_get(tid, sid):
+        st = row(tid, sid) if watch(tid) else None
+        if not st or not st["frame"]: return err("No picture", 404)
+        return Response(base64.b64decode(st["frame"]), mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/final-tests/<int:tid>/add-time")
+    @STAFF
+    def ft_add_time(tid):
+        T = watch(tid)
+        if not T: return err("Final test not found", 404)
+        m = minutes(request.get_json(silent=True) or {})
+        if not m: return err("Enter 1 to 120 minutes")
+        if phase(clock(T)) in ("handin", "over"): return err("The time of this test is over", 409)
+        if T["extra_min"] + m > 240: return err("That is too much extra time")
+        db().execute("UPDATE final_tests SET extra_min=extra_min+? WHERE id=?", (m, tid))
+        event(tid, None, "time_added", str(m), g.user["id"]); audit("final_test_time", "final_test", tid, f"{m} minutes added for everyone", batch_id=T["batch_id"]); db().commit()
+        return jsonify(ok=True)
+
+    @app.post("/api/final-tests/<int:tid>/end")
+    @STAFF
+    def ft_end(tid):
+        T = watch(tid)
+        if not T: return err("Final test not found", 404)
+        if phase(clock(T)) in ("early", "waiting"): return err("This test has not started yet", 409)
+        if not T["ended_at"]:
+            db().execute("UPDATE final_tests SET ended_at=?, ended_by=? WHERE id=?", (text(utcnow()), g.user["id"], tid))
+            event(tid, None, "ended", None, g.user["id"]); audit("final_test_end", "final_test", tid, T["title"], batch_id=T["batch_id"]); db().commit()
+        return jsonify(ok=True)
+
+    # ---------- the student's test area ----------
+    def inside(tid):
+        """(test, row, error answer): this student is in the test on THIS device."""
+        T, st = mine(tid)
+        if not st: return None, None, err("Final test not found", 404)
+        cl = str((request.get_json(silent=True) or {}).get("client") or "")
+        if st["status"] != "in" or not cl or st["client_id"] != cl: return T, st, err("You are not in the test area on this device", 409)
+        return T, st, None
+
+    @app.post("/api/final-tests/<int:tid>/enter")
+    @STUDENT
+    def ft_enter(tid):
+        T, st = mine(tid)
+        if not T: return err("Final test not found", 404)
+        if not st: return err("An admin has to give you access to this test first", 403)
+        d = request.get_json(silent=True) or {}
+        cl = str(d.get("client") or "")
+        if not CLIENT.match(cl): return err("Reload the page and try again")
+        k = clock(T, st); ph = phase(k)
+        if st["status"] == "removed": return err("The invigilator has removed you from this test. Contact the academy.", 403)
+        if st["status"] == "finished": return err("You have already finished this test", 409)
+        if ph == "early": return err(f"The test area opens at {local(k['opens'])}", 409)
+        if ph == "over" or (ph == "handin" and st["status"] != "in"): return err("This test is over", 409)   # a reload while pressing Submit is fine
+        if not st["entered_at"] and not st["late_ok"] and T["late_min"] and utcnow() > k["starts"] + mins(T["late_min"]):
+            return err("It is too late to enter this test. Contact the academy: the invigilator can let you in.", 409)
+        if d.get("accept_rules") is not True: return err("Read the rules and tick the box first")
+        n = text(utcnow())
+        kind = "entered" if not st["entered_at"] else "other_device" if st["status"] == "in" and st["client_id"] != cl else "entered_again"
+        db().execute("UPDATE final_test_students SET status='in', client_id=?, entered_at=COALESCE(entered_at,?), last_seen_at=?, away=0, hand=0, cam=0, mic=0, frame=NULL WHERE test_id=? AND student_id=?",
+                     (cl, n, n, tid, g.user["id"]))
+        db().execute("DELETE FROM final_test_signals WHERE test_id=? AND to_peer=?", (tid, f"s:{g.user['id']}"))
+        event(tid, g.user["id"], kind); db().commit()
+        return jsonify(ok=True, ice=ice())
+
+    @app.post("/api/final-tests/<int:tid>/beat")
+    @STUDENT
+    def ft_beat(tid):
+        T, st = mine(tid)
+        if not st: return err("Final test not found", 404)
+        d, n = request.get_json(silent=True) or {}, utcnow()
+        k = clock(T, st); ph = phase(k, n)
+        base = {"now": ts(n), "phase": ph, "title": T["title"], "camera": T["camera"], "mic": bool(T["mic"]), **times(k)}
+        if st["status"] != "in": return jsonify(status=st["status"], **base)
+        if st["client_id"] != str(d.get("client") or ""): return jsonify(status="elsewhere", **base)
+        if ph == "over": close_out(T); return jsonify(status="finished", **base)
+        sid, flag = g.user["id"], lambda x: 1 if d.get(x) is True else 0
+        cam, mic, away = flag("cam"), flag("mic"), flag("away")
+        hand = flag("hand") if isinstance(d.get("hand"), bool) else st["hand"]   # sent only when the student presses it; the invigilator may lower it
+        gap = int((n - parse(st["last_seen_at"])).total_seconds()) if st["last_seen_at"] else 0
+        if gap > 45: event(tid, sid, "gap", str(gap))
+        if cam != st["cam"]: event(tid, sid, "cam_on" if cam else "cam_off")
+        if ph == "waiting": away = 0   # before the start a student may look elsewhere
+        if away != st["away"]: event(tid, sid, "left_page" if away else "back")
+        if hand and not st["hand"]: event(tid, sid, "hand")
+        db().execute("UPDATE final_test_students SET last_seen_at=?, cam=?, mic=?, away=?, away_count=away_count+?, hand=? WHERE test_id=? AND student_id=? AND status='in'",
+                     (text(n), cam, mic, away, 1 if away and not st["away"] else 0, hand, tid, sid))
+        sig = take_signals(tid, f"s:{sid}")
+        db().commit()
+        ready = T["camera"] != "required" or cam
+        url = T["test_url"] if ph in ("running", "handin") else None
+        msgs = rows("SELECT id,student_id,from_staff,body,at FROM final_test_messages WHERE test_id=? AND id>? AND (student_id=? OR (student_id IS NULL AND from_staff=1)) ORDER BY id LIMIT 100",
+                    (tid, int(d.get("after") or 0) if str(d.get("after") or 0).isdigit() else 0, sid))
+        return jsonify(status="in", url=(embed_url(url) if T["embed"] else url) if url and ready else None, embed=bool(T["embed"]), has_link=bool(T["test_url"]),
+                       signals=sig, messages=msgs, hand=bool(hand), **base)
+
+    @app.post("/api/final-tests/<int:tid>/frame")
+    @STUDENT
+    def ft_frame(tid):
+        T, st, bad = inside(tid)
+        if bad: return bad
+        if T["camera"] == "off": return err("The camera is off for this test", 409)
+        s = str((request.get_json(silent=True) or {}).get("image") or "")
+        if len(s) > MAX_FRAME * 4 // 3 + 4: return err("The picture is too large", 413)
+        try: raw = base64.b64decode(s, validate=True)
+        except ValueError: return err("Not a picture")
+        if raw[:3] != b"\xff\xd8\xff": return err("Not a picture")
+        db().execute("UPDATE final_test_students SET frame=?, frame_at=? WHERE test_id=? AND student_id=? AND status='in'", (s, text(utcnow()), tid, g.user["id"])); db().commit()
+        return jsonify(ok=True)
+
+    @app.post("/api/final-tests/<int:tid>/finish")
+    @STUDENT
+    def ft_finish(tid):
+        T, st, bad = inside(tid)
+        if bad: return bad
+        if phase(clock(T, st)) == "waiting":   # leaving before the start: not finished, may come back
+            db().execute("UPDATE final_test_students SET status='allowed', client_id=NULL, frame=NULL, cam=0, mic=0, hand=0 WHERE test_id=? AND student_id=?", (tid, g.user["id"]))
+            event(tid, g.user["id"], "left_before"); db().commit()
+            return jsonify(ok=True, status="allowed")
+        db().execute("UPDATE final_test_students SET status='finished', finished_at=?, client_id=NULL, frame=NULL, cam=0, mic=0, hand=0, away=0 WHERE test_id=? AND student_id=?",
+                     (text(utcnow()), tid, g.user["id"]))
+        event(tid, g.user["id"], "finished"); db().commit()
+        return jsonify(ok=True, status="finished")
+
+    # ---------- both sides ----------
+    BOTH = auth("admin", "invigilator", "student", perm={"admin": AREA})
+
+    @app.post("/api/final-tests/<int:tid>/messages")
+    @BOTH
+    def ft_message(tid):
+        d = request.get_json(silent=True) or {}
+        body = str(d.get("body") or "").strip()[:1000]
+        if g.user["role"] == "student":
+            T, st, bad = inside(tid)
+            if bad: return bad
+            sid, staff = g.user["id"], 0
+        else:
+            T, staff = watch(tid), 1
+            if not T: return err("Final test not found", 404)
+            sid = d.get("student_id") or None
+            if sid is not None and not (str(sid).isdigit() and row(tid, int(sid))): return err("Student not found in this test", 404)
+        if not body: return err("Write a message")
+        mid = db().execute("INSERT INTO final_test_messages(test_id,student_id,from_staff,user_id,body,at) VALUES(?,?,?,?,?,?)", (tid, sid, staff, g.user["id"], body, text(utcnow()))).lastrowid
+        db().commit()
+        return jsonify(id=mid), 201
+
+    @app.post("/api/final-tests/<int:tid>/signal")
+    @BOTH
+    def ft_signal(tid):
+        """Notes between one student's page and one invigilator's page. Each side can write only as itself and only to the other side."""
+        d = request.get_json(silent=True) or {}
+        to, kind, data = str(d.get("to") or ""), d.get("kind"), d.get("data")
+        if g.user["role"] == "student":
+            T, st, bad = inside(tid)
+            if bad: return bad
+            frm, ok = f"s:{g.user['id']}", kind == "offer" and re.fullmatch(r"v:\d+:[A-Za-z0-9]{8,40}", to)
+            if ok:   # only to someone who may watch this test
+                v = one("SELECT id,role,permissions FROM users WHERE id=? AND is_active=1", (int(to.split(":")[1]),))
+                ok = v and ((v["role"] == "admin" and c.has_perm(v, AREA)) or one("SELECT 1 AS x FROM final_test_invigilators WHERE test_id=? AND user_id=?", (tid, v["id"])))
+        else:
+            if not watch(tid): return err("Final test not found", 404)
+            frm = str(d.get("peer") or "")
+            m = re.fullmatch(r"s:(\d+)", to)
+            ok = re.fullmatch(rf"v:{g.user['id']}:[A-Za-z0-9]{{8,40}}", frm) and kind in ("want", "answer", "snap") and m and row(tid, int(m.group(1)))
+        if not ok or (data is not None and (not isinstance(data, str) or len(data) > MAX_SIGNAL)): return err("Not allowed", 400)
+        db().execute("DELETE FROM final_test_signals WHERE test_id=? AND at<?", (tid, text(utcnow() - dt.timedelta(seconds=SIGNAL_SECONDS))))
+        db().execute("INSERT INTO final_test_signals(test_id,to_peer,from_peer,kind,data,at) VALUES(?,?,?,?,?,?)", (tid, to, frm, kind, data, text(utcnow()))); db().commit()
+        return jsonify(ok=True)

@@ -214,6 +214,8 @@ def create_app(config=None):
         pub["is_super"] = is_super(u)   # v0.8.48
         return pub
 
+    INVIGILATOR_PATHS = ("/api/auth/", "/api/notifications", "/api/push/")
+
     def auth(*roles, perm=None):
         """roles: who may call. perm: the area (see settings_schema.AREAS) this call belongs to, or {role: area} when the same call serves
         several roles; anyone whose permissions list lacks it gets 403, whatever their role. permissions = NULL means everything the role has."""
@@ -243,6 +245,9 @@ def create_app(config=None):
                 if u["must_change_password"] and not app.config["SKIP_FORCED_CHANGE"] and request.path not in ("/api/auth/change-password", "/api/auth/me"):
                     return jsonify(error="You must change your temporary password first", code="password_change_required"), 403
                 if roles and u["role"] not in roles:
+                    return err("You do not have access to this", 403)
+                # v0.8.84: a route open to "everyone signed in" does not include invigilators unless it is listed here (they see their tests and nothing else)
+                if not roles and u["role"] == "invigilator" and not request.path.startswith(INVIGILATOR_PATHS):
                     return err("You do not have access to this", 403)
                 area = perm.get(u["role"]) if isinstance(perm, dict) else perm
                 if area and not has_perm(u, area):
@@ -446,7 +451,7 @@ def create_app(config=None):
         sql = ("SELECT id,login_id,email,full_name,role,phone,is_active,created_at,permissions,is_super FROM users" if full
                else "SELECT id,full_name,role,is_active FROM users")
         args = ()
-        if role in ("admin", "teacher", "student"):
+        if role in ("admin", "teacher", "student", "invigilator"):
             sql += " WHERE role=?"; args = (role,)
         out = rows(sql + " ORDER BY id", args)
         sup = set(super_ids()) if full else set()
@@ -479,7 +484,7 @@ def create_app(config=None):
         if m: return err(m)
         email = d["email"].strip().lower()
         if not EMAIL.match(email): return err("Enter a valid email")
-        if d["role"] not in ("admin", "teacher", "student"): return err("Invalid role")
+        if d["role"] not in ("admin", "teacher", "student", "invigilator"): return err("Invalid role")
         # v0.8.49: a contact number is required for everyone added in People (WhatsApp reminders and messages need it)
         phone = str(d.get("phone") or "").strip()
         if phone or not app.config.get("PHONE_OPTIONAL"):
@@ -559,7 +564,7 @@ def create_app(config=None):
                 sets.append("email=?"); args.append(email); changed.append("email")
         new_role = d.get("role", u["role"])
         if "role" in d and d["role"] != u["role"]:
-            if d["role"] not in ("admin", "teacher", "student"): return err("Invalid role")
+            if d["role"] not in ("admin", "teacher", "student", "invigilator"): return err("Invalid role")
             if mine: return err("You cannot change your own role")
             if g.user["permissions"] is not None and "admin" in (d["role"], u["role"]): return err("Only a full admin can change admin roles", 403)
             if is_full_admin(u) and not other_full_admins(uid): return err("This is the only full admin. Make someone else a full admin first.", 409)
@@ -992,7 +997,7 @@ def create_app(config=None):
             audit("delete_batch", "batch", bid, b["code"], batch_id=bid); db().commit()
         except dbx.IntegrityError:
             db().rollback()
-            return err("This batch has students, classes, assignments, applications, an interest list or notice board posts. Set its status to Closed instead.", 409)
+            return err("This batch has students, classes, assignments, applications, an interest list, notice board posts or final tests. Set its status to Closed instead.", 409)
         return jsonify(ok=True)
 
     @app.get("/api/batches/<int:bid>/students")
@@ -1484,6 +1489,7 @@ def create_app(config=None):
     learning.register(app, ns)
     import staffroom; staffroom.register(app, ns)
     import office; office.register(app, ns)   # v0.8.70: Office (admin chats, tasks with superadmin approval, office documents)   # v0.8.58: Teachers' room (chat and teachers' guide)
+    import finaltest; finaltest.register(app, ns, lambda: app.config["NOW"]() if app.config.get("NOW") else dt.datetime.now(MVT), setting)   # v0.8.84: final tests with an invigilator
     import interest; interest.register(app, ns)   # v0.8.60: Interest list (people who want to join a batch)
     import posts; posts.register(app, ns)   # v0.8.63: Notice board (posts, announcements, videos, comments, seen by)
     import filecheck

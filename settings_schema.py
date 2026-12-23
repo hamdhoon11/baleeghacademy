@@ -8,6 +8,16 @@ def S(key, type="text", default="", label=None, hint="", min=None, max=None, opt
     return dict(key=key, type=type, default=default, label=label or key.replace("_", " ").capitalize(), hint=hint, min=min, max=max, options=options)
 
 
+FINAL_TEST_RULES = """Sit alone in a quiet, well-lit room.
+Keep your camera on, with your face in the picture, until you finish.
+Do not leave the test page or open any other app, tab or website.
+Do not use a phone, books, notes or help from anyone, unless the academy has allowed it.
+Do not take screenshots or share the questions.
+The time ends at the same moment for everyone. Entering late does not give you more time.
+Press Submit in the test before the time is up, then press Finish.
+If something goes wrong, press Raise hand or send the invigilator a message.
+The invigilator may remove you from the test if you break these rules."""
+
 GROUPS = [
     ("academy", "Academy details", "Shown on the public pages and in messages to students.", [
         S("academy_name", "text", "Baleegh Academy", "Academy name"),
@@ -34,6 +44,14 @@ GROUPS = [
     ("classes", "Classes and attendance", "", [
         S("join_early_min", "number", "15", "Join class button appears (minutes before start)", min=0, max=120),
         S("low_attendance_pct", "number", "75", "Low attendance warning below (%)", min=0, max=100),
+    ]),
+    # v0.8.84: final tests (finaltest.py)
+    ("final_test", "Final test", "Used in every final test. The date, time, link and invigilator are set on each test (Classroom, Final test).", [
+        S("final_test_rules", "longtext", FINAL_TEST_RULES, "Test rules", "One rule on each line. Students must accept them before they enter. A single test can have its own rules instead."),
+        S("turn_url", "text", "", "Video relay address (optional)", "A TURN server address such as turn:relay.example.com:3478. Helps the live camera connect on strict mobile networks. "
+          "Without it, students whose network blocks live video show a still picture every few seconds."),
+        S("turn_username", "text", "", "Video relay user name (optional)"),
+        S("turn_credential", "text", "", "Video relay password (optional)", "Browsers in a test need it to connect, so use one made only for this."),
     ]),
     ("security", "Security", "Changes apply to new sign-ins and new passwords.", [
         S("min_password_length", "number", "8", "Minimum password length", min=6, max=64),
@@ -83,11 +101,12 @@ SETTING_KEYS = tuple(SETTINGS)
 # permissions = NULL on a user means "everything their role has" (a full admin for admins). A list means only those areas.
 # The server uses this list to decide which tabs a person sees AND to refuse every request outside it.
 AREAS = ("admissions", "courses", "batches", "classroom", "people", "enrollments", "fees", "settings", "audit", "tutorials",
-         "assignments", "progress", "materials", "create_tutorials", "submit_tutorial_work", "class_links", "recordings", "add_recordings", "student_information", "teacher_information", "edit_grades", "cancel_class", "finance", "staff_room", "write_posts", "office")
+         "assignments", "progress", "materials", "create_tutorials", "submit_tutorial_work", "class_links", "recordings", "add_recordings", "student_information", "teacher_information", "edit_grades", "cancel_class", "finance", "staff_room", "write_posts", "office", "final_test")
 ROLE_AREAS = {
-    "admin": ("admissions", "courses", "batches", "classroom", "people", "enrollments", "fees", "settings", "audit", "tutorials", "create_tutorials", "class_links", "add_recordings", "student_information", "teacher_information", "finance", "staff_room", "write_posts", "office"),
+    "admin": ("admissions", "courses", "batches", "classroom", "people", "enrollments", "fees", "settings", "audit", "tutorials", "create_tutorials", "class_links", "add_recordings", "student_information", "teacher_information", "finance", "staff_room", "write_posts", "office", "final_test"),
     "teacher": ("classroom", "tutorials", "create_tutorials", "class_links", "add_recordings", "edit_grades", "cancel_class", "staff_room", "write_posts"),
     "student": ("assignments", "progress", "materials", "recordings", "fees", "tutorials", "submit_tutorial_work"),
+    "invigilator": (),   # v0.8.84: nothing to tick; an invigilator sees only the final tests an admin gives them (finaltest.py)
 }
 # "tutorials" lets a person open the Tutorials tab and read. "create_tutorials" (teachers, admins) lets them post tutorials and see the
 # answers; "submit_tutorial_work" (students) lets them send an answer. These two are abilities, not tabs.
@@ -108,13 +127,16 @@ ROLE_AREAS = {
 # "office" (admins; v0.8.70) opens the Office: admin chats, tasks and the office documents library. Part of a full admin's "everything"; a
 # limited admin needs it ticked. Teachers need no area: every teacher has the Office tab and sees only the chats they were added to and the
 # tasks given to them, so an admin can always reach any teacher there. Only the superadmin approves tasks.
+# "final_test" (admins; v0.8.84) sets up final tests, gives students access and lets the admin watch any test. Part of a full admin's
+# "everything". Students have the tab without an area: what opens a test is the access an admin gives for that test.
 # READING the Notice board needs no area: the "posts" tab is open to everyone, like Home.
 OPT_IN = {"teacher": ("edit_grades", "cancel_class")}
 # Tabs in the order they are shown. Home, Dashboard and my_information (Session 16, read-only, own data only) need no permission.
 ROLE_TABS = {
-    "admin": ("dashboard", "office", "posts", "admissions", "interest", "courses", "batches", "timetable", "classroom", "tutorials", "staff_room", "people", "student_information", "teacher_information", "enrollments", "online", "fees", "finance", "settings", "audit"),
+    "admin": ("dashboard", "office", "posts", "admissions", "interest", "courses", "batches", "timetable", "classroom", "final_test", "tutorials", "staff_room", "people", "student_information", "teacher_information", "enrollments", "online", "fees", "finance", "settings", "audit"),
     "teacher": ("home", "office", "posts", "timetable", "classroom", "tutorials", "staff_room", "my_files", "my_earnings", "my_information"),
-    "student": ("home", "posts", "timetable", "assignments", "progress", "materials", "recordings", "fees", "tutorials", "my_files", "my_information"),
+    "student": ("home", "posts", "timetable", "assignments", "progress", "materials", "recordings", "final_test", "fees", "tutorials", "my_files", "my_information"),
+    "invigilator": ("final_test",),
 }
 TAB_AREA = {a: a for a in AREAS}   # every tab that is not home/dashboard is guarded by the area of the same name
 TAB_AREA["interest"] = "admissions"   # v0.8.60: the Interest list goes with Admissions
@@ -129,7 +151,7 @@ TAB_ANY = {("admin", "timetable"): ("batches", "classroom"), ("student", "my_fil
 # v0.8.48: empty. Every admin may see "Who's online"; only the superadmin may act on it (checked by the server on every action).
 FULL_ONLY = set()
 # v0.8.70: tabs a role always has, whatever its permission list
-ALWAYS = {("teacher", "office")}
+ALWAYS = {("teacher", "office"), ("student", "final_test"), ("invigilator", "final_test")}
 
 
 def tabs_for(role, perms):
