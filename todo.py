@@ -27,6 +27,8 @@ def register(app, c):
         if can("people"):
             ph = app.extensions.get("passhelp")
             if ph: add("todo_password_help", ph["pending"](), "people")
+        if can("final_test"):   # v0.8.86: papers and grades of final tests that wait for an admin
+            add("todo_final_test", c.one("SELECT COUNT(*) n FROM final_test_students WHERE work IN ('sent','graded')")["n"], "final_test")
         if can("enrollments"):
             add("todo_waitlist", c.one("SELECT COUNT(*) n FROM enrollments WHERE status='waitlist'")["n"], "enrollments", level="info")
         classes = []

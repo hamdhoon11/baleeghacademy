@@ -68,6 +68,7 @@ PLAN = {
     ("class_docs", "uploaded_by"): NULL,   # v0.8.84
     # v0.8.85 final tests: a removed student's access, messages and test log go; what a removed admin or invigilator did stays without the name
     ("final_test_students", "student_id"): DELETE, ("final_test_messages", "student_id"): DELETE, ("final_test_events", "student_id"): DELETE,
+    ("final_test_files", "student_id"): DELETE, ("final_test_files", "uploaded_by"): NULL, ("final_test_students", "graded_by"): NULL,   # v0.8.86
     ("final_test_invigilators", "user_id"): DELETE, ("final_test_students", "granted_by"): NULL, ("final_test_messages", "user_id"): NULL,
     ("final_test_events", "by_user"): NULL, ("final_tests", "created_by"): NULL, ("final_tests", "ended_by"): NULL,
     ("removal_requests", "requested_by"): NULL, ("removal_requests", "decided_by"): NULL,   # v0.8.77: the trail stays, without the name
@@ -81,9 +82,9 @@ LABELS = {"enrollments": "Enrolments", "attendance": "Attendance marks", "submis
           "notifications": "Notifications", "wa_log": "WhatsApp log entries", "password_help": "Password requests",
           "staff_messages": "Teachers' room messages", "post_reads": "Notice board posts marked as read", "post_comments": "Notice board comments", "substitutions": "Classes booked to cover as a substitute",
           "discounts": "Recurring discounts on their enrolments", "login_events": "Sign-in history",
-          "office_members": "Office conversations they were in", "office_notes": "Their private Office notes", "office_reads": "Office read marks", "office_update_reads": "Office updates seen", "final_test_students": "Final tests they were given access to", "final_test_messages": "Final test messages",
+          "office_members": "Office conversations they were in", "office_notes": "Their private Office notes", "office_reads": "Office read marks", "office_update_reads": "Office updates seen", "final_test_students": "Final tests they were given access to", "final_test_messages": "Final test messages", "final_test_files": "Final test pages they handed in",
           "final_test_events": "Final test log entries", "final_test_invigilators": "Final tests they watch", "push_subs": "Phones with pop-up notifications on"}
-FILES = (("submissions", "student_id", "file"), ("tutorial_submissions", "student_id", "file"), ("staff_messages", "user_id", "file"))
+FILES = (("submissions", "student_id", "file"), ("tutorial_submissions", "student_id", "file"), ("staff_messages", "user_id", "file"), ("final_test_files", "student_id", "file"))
 
 
 def _n(conn, sql, args):
@@ -165,7 +166,7 @@ def remove(conn, uid, actor_id):
         elif act == OWNER: run(None, f"UPDATE {t} SET {col}=? WHERE {col}=?", (actor_id, uid))
     # the person's own records; children before parents (attendance/submissions before enrolments, enrolments last)
     order = ("notifications", "wa_log", "password_help", "office_members", "office_reads", "office_update_reads", "push_subs", "staff_messages", "post_reads", "post_comments", "attendance", "submissions", "tutorial_submissions",
-             "final_test_messages", "final_test_events", "final_test_students", "final_test_invigilators", "enrollment_events", "family_members", "substitutions", "enrollments", "students", "teachers")
+             "final_test_files", "final_test_messages", "final_test_events", "final_test_students", "final_test_invigilators", "enrollment_events", "family_members", "substitutions", "enrollments", "students", "teachers")
     cols = {t: c for (t, c), a in PLAN.items() if a == DELETE}
     for t in order:
         if _has(conn, t, cols[t]): run(t if t not in ("students", "teachers") else None, f"DELETE FROM {t} WHERE {cols[t]}=?", (uid,))

@@ -358,6 +358,12 @@ def init_schema(conn, base):
     if "is_head" not in conn.columns("teachers"): conn.execute("ALTER TABLE teachers ADD COLUMN is_head INTEGER NOT NULL DEFAULT 0")   # v0.8.58: head teacher
     upgrade_v0864(conn)
     upgrade_v0885(conn)   # v0.8.85: the position "invigilator"
+    # v0.8.86: question paper, reading time, hand-in of scans, grading. Tests made before keep working as they did (0 = no reading time, no uploads)
+    for tbl, cols in (("final_tests", (("paper_file", "TEXT"), ("paper_name", "TEXT"), ("reading_min", "INTEGER NOT NULL DEFAULT 0"), ("uploads", "INTEGER NOT NULL DEFAULT 0"), ("max_points", "INTEGER NOT NULL DEFAULT 100"), ("assignment_id", "INTEGER REFERENCES assignments(id)"))),
+                      ("final_test_students", (("wrote_at", "TEXT"), ("handin_extra", "INTEGER NOT NULL DEFAULT 0"), ("work", "TEXT"), ("handed_in_at", "TEXT"), ("grade", "REAL"), ("feedback", "TEXT"), ("graded_by", "INTEGER REFERENCES users(id)"), ("graded_at", "TEXT"), ("work_note", "TEXT")))):
+        have = conn.columns(tbl)
+        for col, decl in cols:
+            if col not in have: conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} {decl}")
     pcols = conn.columns("payments")   # v0.8.81: a payment recorded without a slip can be marked "no slip needed"
     for col, typ in (("no_slip_reason", "TEXT"), ("no_slip_by", "INTEGER REFERENCES users(id)"), ("no_slip_at", "TEXT")):
         if col not in pcols: conn.execute(f"ALTER TABLE payments ADD COLUMN {col} {typ}")

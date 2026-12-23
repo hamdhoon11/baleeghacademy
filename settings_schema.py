@@ -11,10 +11,12 @@ def S(key, type="text", default="", label=None, hint="", min=None, max=None, opt
 FINAL_TEST_RULES = """Sit alone in a quiet, well-lit room.
 Keep your camera on, with your face in the picture, until you finish.
 Do not leave the test page or open any other app, tab or website.
-Do not use a phone, books, notes or help from anyone, unless the academy has allowed it.
+Do not use a phone, books, notes or help from anyone, unless the academy has allowed it. You may use a phone to scan your pages in the hand-in time.
+Use the reading time only to read the paper. Do not write until the writing time starts.
 Do not take screenshots or share the questions.
 The time ends at the same moment for everyone. Entering late does not give you more time.
-Press Submit in the test before the time is up, then press Finish.
+When the time is up, stop writing at once. If the test is a form, press Submit in it.
+If you write on paper, take a clear photo or scan of every page and upload them all before the hand-in time ends. Then press Hand in.
 If something goes wrong, press Raise hand or send the invigilator a message.
 The invigilator may remove you from the test if you break these rules."""
 
