@@ -640,3 +640,6 @@
 
 ## Done: v0.8.85 (see CHANGES-v0.8.85.md)
 - finaltest.py + static/finaltest.js: final tests, role `invigilator` (login BAL/I/NNN), area `final_test`, WebRTC camera with polling signals and still-picture fallback. Tests: test_v0885.py (TEST_PG_URL runs it on PostgreSQL), e2e_v0885.py.
+
+## Done: v0.8.86 (see CHANGES-v0.8.86.md)
+- finalpapers.py: final test question paper, reading time, hand-in of scans, invigilator -> admin -> teacher -> admin -> gradebook. static/vendor = pdf.js. Tests: test_v0886.py, e2e_v0886.py.

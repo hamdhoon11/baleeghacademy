@@ -958,7 +958,13 @@ CREATE TABLE IF NOT EXISTS final_tests (
   ended_by INTEGER REFERENCES users(id),
   created_by INTEGER REFERENCES users(id),
   created_at TEXT NOT NULL,
-  updated_at TEXT
+  updated_at TEXT,
+  paper_file TEXT,                          -- v0.8.86: the question paper (PDF, JPG or PNG)
+  paper_name TEXT,
+  reading_min INTEGER NOT NULL DEFAULT 0,   -- time to read the paper before the writing time starts (used only when there is a paper)
+  uploads INTEGER NOT NULL DEFAULT 0,       -- 1 = students upload scans of their written work in the hand-in time
+  max_points INTEGER NOT NULL DEFAULT 100,
+  assignment_id INTEGER REFERENCES assignments(id)   -- the gradebook entry, made when the first grade is approved
 );
 CREATE INDEX IF NOT EXISTS idx_final_tests_batch ON final_tests(batch_id);
 CREATE TABLE IF NOT EXISTS final_test_invigilators (
@@ -986,8 +992,27 @@ CREATE TABLE IF NOT EXISTS final_test_students (
   hand INTEGER NOT NULL DEFAULT 0,
   frame TEXT,                               -- latest still picture only (base64 JPEG); emptied when the student finishes. No video is ever stored
   frame_at TEXT,
+  wrote_at TEXT,                            -- v0.8.86: pressed "Stop writing" before the time was up; the hand-in time runs from here
+  handin_extra INTEGER NOT NULL DEFAULT 0,
+  work TEXT,                                -- where the work is: submitted, sent, released, graded, published (finalpapers.py)
+  handed_in_at TEXT,
+  grade REAL,                               -- not shown to the student before an admin approves it
+  feedback TEXT,
+  graded_by INTEGER REFERENCES users(id),
+  graded_at TEXT,
+  work_note TEXT,                           -- why it was sent back
   PRIMARY KEY (test_id, student_id)
 );
+CREATE TABLE IF NOT EXISTS final_test_files (   -- v0.8.86: the students' scanned pages
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  test_id INTEGER NOT NULL REFERENCES final_tests(id),
+  student_id INTEGER NOT NULL REFERENCES users(id),
+  file TEXT NOT NULL,
+  file_name TEXT,
+  uploaded_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_final_test_files ON final_test_files(test_id, student_id);
 CREATE TABLE IF NOT EXISTS final_test_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   test_id INTEGER NOT NULL REFERENCES final_tests(id),

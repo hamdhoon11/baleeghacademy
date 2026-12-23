@@ -57,7 +57,7 @@ try:
         A.goto(BASE + "/#classroom"); A.wait_for_selector("[data-ch=batch]"); A.select_option("[data-ch=batch]", str(batch)); A.wait_for_timeout(800); A.click(e2e_shim.subtab("classroom", "final_test")); A.click("summary:has-text('Set up a final test')")
         st = dt.datetime.now(MVT) + dt.timedelta(minutes=30)
         check(A.input_value("#ft_batch") == str(batch), "Classroom, Final test: the batch is already chosen")
-        A.fill("#ft_title", "Final test, Arabic Level 1"); A.fill("#ft_url", "https://forms.gle/x"); A.fill("#ft_date", st.strftime("%Y-%m-%d")); A.fill("#ft_time", st.strftime("%H:%M")); A.check("#ft_mic"); A.check("input[name=ft_inv]")
+        A.fill("#ft_title", "Final test, Arabic Level 1"); A.fill("#ft_url", "https://forms.gle/x"); A.fill("#ft_date", st.strftime("%Y-%m-%d")); A.fill("#ft_time", st.strftime("%H:%M")); A.check("#ft_mic"); A.uncheck("#ft_uploads"); A.fill("#ft_handin_min", "2"); A.check("input[name=ft_inv]")
         A.screenshot(path=os.path.join(OUT, "v0885-setup.png"), full_page=True)
         A.click("#ftf button.alt"); A.wait_for_selector("text=A short forms.gle link"); A.fill("#ft_url", FORM); A.click("#ftf button.alt"); A.wait_for_selector("h2:has-text('Who may enter')")
         tid = sql("SELECT id FROM final_tests")[0][0]

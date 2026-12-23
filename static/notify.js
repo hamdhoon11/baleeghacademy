@@ -56,13 +56,13 @@
     if (tab === "posts" && id) extra.post = id;   // v0.8.63: the Notice board opens at that post
     if (tab === "staff_room" && id) S.srPaper = id;   // v0.8.73: staff_room:<paper id> opens that test paper
     if (tab === "audit" && raw === "removals") S.alTab = "removals";   // v0.8.77: approvals
-    if (tab === "final_test" && id && S.user.role === "admin") extra.ft = id;   // v0.8.85
+    if (tab === "final_test" && id && ["admin", "invigilator"].includes(S.user.role)) extra.ft = id;   // v0.8.85
     if (tab === "office" && raw) S.ofl = raw;      // v0.8.70: office:c12 = conversation 12, office:t5 = task 5
     if (tab === "fees" && id) { S.fxhl = id; if (S.user.role === "admin") S.fxt = "slips"; }
     if (tab === "classroom" && id) {
       if (S.user.role === "teacher" && (S.mine || []).some(b => b.id === id)) { S.sb = id; sessionStorage.setItem("sb", id); }
       else S.cb = id;
-      S.ct = part === "docs" ? "class_docs" : /^class_/.test(kind || "") ? "schedule" : "attendance";
+      S.ct = part === "docs" ? "class_docs" : part === "final" ? "final_test" : /^class_/.test(kind || "") ? "schedule" : "attendance";
     }
     openTab(tab, extra);
   }

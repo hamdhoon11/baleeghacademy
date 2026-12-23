@@ -82,7 +82,7 @@ class V0885(unittest.TestCase):
         self.assertEqual(self.ok("get", "/api/notifications", h=self.I)["items"][0]["link"], f"final_test:{self.t}")
 
     def test_03_access_times_and_the_link(self):
-        self.new(); self.at(13, 50)
+        self.new(handin_min=2); self.at(13, 50)
         x = [t for t in self.ok("get", "/api/final-tests", h=self.S1)["tests"]][0]; self.assertFalse(x["access"])
         self.no(403, "post", self.u + "/enter", {"client": CL, "accept_rules": True}, self.S1); self.no(404, "post", self.u + "/enter", {"client": CL, "accept_rules": True}, self.S3)
         self.no(400, "post", self.u + "/access", {"student_ids": [self.s3], "on": True})

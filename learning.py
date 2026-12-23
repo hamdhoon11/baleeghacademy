@@ -457,6 +457,11 @@ def register(app, c):
         b, e = manage(a["batch_id"])
         return (a, None) if not e else (None, e)
 
+    def of_final_test(aid):
+        """v0.8.86: a final test's gradebook entry. Its grades come from the approval steps in finalpapers.py and are changed only there."""
+        return one("SELECT id FROM final_tests WHERE assignment_id=?", (aid,)) is not None
+    FINAL_MSG = "This is a final test. Its grades are given and approved in Final test."
+
     def points(v, mx):
         try: n = round(float(v), 2)
         except (TypeError, ValueError): return None
@@ -503,6 +508,7 @@ def register(app, c):
     def l_assign_update(aid):
         a, e = a_manage(aid)
         if e: return e
+        if of_final_test(aid): return err(FINAL_MSG, 409)
         d = body()
         f = [k for k in ("title", "description", "due_date", "max_points") if k in d]
         if not f: return err("Nothing to update")
@@ -522,6 +528,7 @@ def register(app, c):
     def l_assign_delete(aid):
         a, e = a_manage(aid)
         if e: return e
+        if of_final_test(aid): return err("This is a final test. Delete it in Final test.", 409)
         for s in rows("SELECT file FROM submissions WHERE assignment_id=?", (aid,)): rm(s["file"])
         rm(a["attachment"])
         db().execute("DELETE FROM submissions WHERE assignment_id=?", (aid,))
@@ -591,7 +598,9 @@ def register(app, c):
         items = rows(f"{base} WHERE a.batch_id IN ({q}) ORDER BY COALESCE(a.due_date,'9999-12-31'),a.id DESC", ids)
         aids = [a["id"] for a in items]
         if aids and u["role"] == "student":
+            finals = {r["assignment_id"] for r in rows("SELECT assignment_id FROM final_tests WHERE assignment_id IS NOT NULL")}
             subs = {r["assignment_id"]: r for r in rows(f"SELECT assignment_id,id,submitted_at,is_late,grade,feedback,graded_at,text_answer,file_name,(file IS NOT NULL) AS has_file FROM submissions WHERE student_id=? AND assignment_id IN ({marks(len(aids))})", [u["id"], *aids])}
+            items = [a for a in items if a["id"] not in finals or (subs.get(a["id"]) or {}).get("grade") is not None]   # a final test shows only with an approved grade
         elif aids:
             cnt = assign_counts(aids)
         for a in items:
@@ -612,6 +621,7 @@ def register(app, c):
         if not a: return err("Assignment not found", 404)
         if not one("SELECT 1 x FROM enrollments WHERE student_id=? AND batch_id=? AND status='active'", (g.user["id"], a["batch_id"])):
             return err("You are not enrolled in this batch", 403)
+        if of_final_test(aid): return err("This is a final test. Work is handed in only in the test area.", 409)
         text = (request.form.get("text") or "").strip()[:10000]
         f = request.files.get("file")
         if not text and not (f and f.filename): return err("Write an answer or attach a file")
@@ -665,6 +675,7 @@ def register(app, c):
         a, e = a_manage(aid)
         if e: return e
         d = body()
+        if of_final_test(aid): return err(FINAL_MSG, 409)
         try: sid = int(d.get("student_id"))
         except (TypeError, ValueError): return err("Missing: student_id")
         if not one("SELECT 1 x FROM enrollments WHERE student_id=? AND batch_id=? AND status IN ('active','completed')", (sid, a["batch_id"])):
@@ -727,6 +738,7 @@ def register(app, c):
         items = {b: [] for b in bids}
         for r in rows("SELECT a.batch_id,a.id,a.title,a.kind,a.max_points,a.due_date,s.grade,s.feedback,s.is_late,(s.submitted_at IS NOT NULL) AS submitted "
                       f"FROM assignments a LEFT JOIN submissions s ON s.assignment_id=a.id AND s.student_id=? WHERE a.batch_id IN ({marks(len(bids))}) "
+                      "AND (s.grade IS NOT NULL OR NOT EXISTS (SELECT 1 FROM final_tests t WHERE t.assignment_id=a.id)) "
                       "ORDER BY COALESCE(a.due_date,'9999-12-31'),a.id", [uid, *bids]):
             r["status"] = "graded" if r["grade"] is not None else "submitted" if r["submitted"] else "pending"   # one definition of the student-facing status
             items[r.pop("batch_id")].append(r)
