@@ -65,6 +65,7 @@ PLAN = {
     # v0.8.73 test papers: a removed teacher's papers move to the admin who removes them (the academy keeps its exam papers); the head
     # teacher's comments and reviews stay without the name
     ("test_papers", "teacher_id"): OWNER, ("test_papers", "reviewed_by"): NULL, ("test_paper_files", "uploaded_by"): NULL, ("test_paper_comments", "user_id"): NULL,
+    ("class_docs", "uploaded_by"): NULL,   # v0.8.84
     ("removal_requests", "requested_by"): NULL, ("removal_requests", "decided_by"): NULL,   # v0.8.77: the trail stays, without the name
 }
 # columns without a database reference that still hold the person's id

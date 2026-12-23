@@ -213,11 +213,20 @@ views.progress = async () => {
   }).join("") || `<p>${t("empty")}</p>`);
 };
 
+// ---------- course outline, rules and regulations (v0.8.84): the office uploads; teachers and students open them ----------
+const docFor = d => d.scope === "all" ? t("cd_all") : d.scope === "course" ? esc(d.course_name) + " · " + t("cd_course") : t("batch") + " " + esc(d.batch_code);
+const docRow = (d, canDelete) => `<div class="cl"><div><b dir="auto">${esc(d.title)}</b> ${tag(t("cd_" + d.kind))}<br><span class="hint">${docFor(d)} · <bdi dir="ltr">${esc((d.created_at || "").slice(0, 10))}</bdi></span>${d.note ? `<br><span dir="auto">${esc(d.note)}</span>` : ""}</div><div><button class="btn sm" data-do="cdOpen" data-id="${d.id}" data-name="${esc(d.file_name || "file")}">${t("open")}</button>${canDelete ? ` <button class="btn sm alt" data-do="cdDel" data-id="${d.id}" data-t="${esc(d.title)}" data-s="${d.scope}">${t("delete")}</button>` : ""}</div></div>`;
+DO.cdOpen = async d => { await viewFile("/class-docs/" + d.id + "/file", d.name); return false; };
+DO.cdDel = async d => {
+  if (!await ui.confirm(t("confirm_delete"), {danger: true, details: [d.t, ...(d.s === "batch" ? [] : [t(d.s === "all" ? "cd_del_all" : "cd_del_course")])]})) return false;
+  await api("/class-docs/" + d.id, "DELETE"); flash(t("saved"), true);
+};
+
 // ---------- materials list (student view; teachers manage in classroom) ----------
 const matRow = (m, canDelete) => `<div class="cl"><div><b>${esc(m.title)}</b> ${tag(m.kind === "link" ? t("link") : t("file"))}<br>${esc(m.course_name)} · ${esc(m.batch_code)}${m.uploader ? " · " + esc(m.uploader) : ""} · ${esc((m.created_at || "").slice(0, 10))}${m.description ? "<br>" + esc(m.description) : ""}</div><div>${m.kind === "link" ? `<a class="btn sm" href="${esc(safeUrl(m.url))}" target="_blank" rel="noopener noreferrer">${t("open")}</a>` : `<button class="btn sm" data-do="dlMat" data-id="${m.id}" data-name="${esc(m.file_name || "file")}">${t("download")}</button>`}${canDelete ? ` <button class="btn sm alt" data-do="delMat" data-id="${m.id}">${t("delete")}</button>` : ""}</div></div>`;
 views.materials = async () => {
-  const list = await api("/materials");
-  return `<h1>${t("materials")}</h1><div class="panel">${list.map(m => matRow(m, false)).join("") || `<p>${t("empty")}</p>`}</div>`;
+  const [list, docs] = await Promise.all([api("/materials"), api("/class-docs")]);
+  return `<h1>${t("materials")}</h1>${docs.length ? `<div class="panel" id="cdp"><h2>${t("class_docs")}</h2>${docs.map(d => docRow(d, false)).join("")}</div><h2>${t("Class materials")}</h2>` : ""}<div class="panel">${list.map(m => matRow(m, false)).join("") || `<p>${t("empty")}</p>`}</div>`;
 };
 DO.dlMat = async d => { await viewFile("/materials/" + d.id + "/file", d.name); return false; };
 DO.delMat = async d => { if (!await ui.confirm(t("confirm_delete"), {danger: true})) return false; await api("/materials/" + d.id, "DELETE"); flash(t("saved"), true); };
@@ -248,7 +257,7 @@ views.classroom = async () => {
   if (!bs.some(b => b.id === S.cb)) S.cb = bs[0].id;
   const tab = CT[S.ct] ? S.ct : "attendance", b = bs.find(x => x.id === S.cb);
   const sel = S.user.role === "teacher" ? `<h2>${esc(b.course_name)} · ${esc(b.code)}</h2>` : `<label>${t("select_batch")}<select data-ch="batch">${bs.map(x => `<option value="${x.id}" ${x.id === S.cb ? "selected" : ""}>${esc(x.course_name)} · ${esc(x.code)}${S.user.role === "admin" && x.teacher_name ? " (" + esc(x.teacher_name) + ")" : ""}</option>`).join("")}</select></label>`;
-  const keys = ["attendance", "assignments", "gradebook", "materials", "recordings", "schedule"];
+  const keys = ["attendance", "assignments", "gradebook", "class_docs", "materials", "recordings", "schedule"];
   const body = await CT[tab](b);
   const sa = tab === "assignments" && S.aid ? (S.ctAssign || {}) : null;   // the open assignment's title, for the breadcrumb
   return `${sa && sa.title ? crumb([{label: t("classroom"), patch: {aid: null}}, {label: sa.title}]) : ""}<h1>${t("classroom")}</h1><div class="panel">${sel}</div>${tabs({id: "classroom", items: keys.map(k => [k, t(k)]), current: tab, onSelect: ctSelect, label: t("classroom")})}` + body;
@@ -333,6 +342,24 @@ CT.gradebook = async b => {
   const xl = `<div class="panel"><h2>${t("xl_downloads")}</h2><div class="rowflex row"><button type="button" class="btn sm alt" data-do="xlGet" data-p="/batches/${b.id}/gradebook" data-n="gradebook-${esc(b.code)}" data-x="xlsx">${t("xl_gradebook")}</button><button type="button" class="btn sm alt" data-do="xlGet" data-p="/batches/${b.id}/gradebook" data-n="gradebook-${esc(b.code)}" data-x="pdf">${t("Gradebook PDF")}</button>
     <label>${t("fx_month")}<input id="xl_am" type="month" value="${mo}"></label><button type="button" class="btn sm alt" data-do="xlAtt" data-b="${b.id}" data-c="${esc(b.code)}">${t("xl_attendance")}</button><button type="button" class="btn sm alt" data-do="xlAtt" data-b="${b.id}" data-c="${esc(b.code)}" data-x="pdf">${t("Attendance PDF")}</button></div></div>`;
   return given + xl + `<div class="panel"><h2>${t("gradebook")}</h2><table><thead><tr><th>${t("student")}</th><th>${t("graded_items")}</th><th>${t("avg_pct")}</th><th>${t("attendance_pct")}</th></tr></thead><tbody>${g.map(s => `<tr><td>${esc(s.full_name)}</td><td>${s.graded_items}</td><td>${pct(s.avg_pct)}</td><td>${pct(s.attendance_pct)} ${s.low_attendance ? tag(t("low_attendance"), "bad") : ""}</td></tr>`).join("")}</tbody></table>${g.length ? "" : `<p>${t("empty")}</p>`}</div>`;
+};
+
+// v0.8.84: admins upload and delete; teachers only read (the server checks it too)
+CT.class_docs = async b => {
+  const adm = S.user.role === "admin", list = await api(`/class-docs?batch_id=${b.id}`);
+  if (adm) mount(() => {
+    $("#cd_k").onchange = e => { $("#cd_s").value = e.target.value === "rules" ? "all" : "course"; };   // the usual choice; it can be changed
+    onSubmit("fcd", async () => {
+      const file = $("#cd_f").files[0]; if (!file) throw new Error(t("cd_choose_file"));
+      const fd = new FormData(); fd.append("kind", val("cd_k")); fd.append("scope", val("cd_s")); fd.append("batch_id", b.id); fd.append("title", val("cd_t")); fd.append("note", val("cd_n")); fd.append("file", file);
+      await apiForm("/class-docs", fd);
+    });
+  });
+  const add = adm ? `<div class="panel"><h2>${t("cd_upload")}</h2>${form("fcd", field("cd_k", "kind", "", [["outline", t("cd_outline")], ["rules", t("cd_rules")]])
+    + field("cd_s", "cd_who", "", [["course", t("cd_opt_course").replace("{c}", b.course_name)], ["batch", t("cd_opt_batch").replace("{b}", b.code)], ["all", t("cd_opt_all")]])
+    + field("cd_t", "cd_title") + field("cd_n", "cd_note") + `<label>${t("file")}<input type="file" id="cd_f" accept=".pdf,.docx,.pptx,.jpg,.jpeg,.png"></label>`, "upload")}<p class="hint">${t("cd_hint")}</p></div>` : "";
+  const part = k => { const x = list.filter(d => d.kind === k); return `<div class="panel" id="cd_${k}"><h2>${t("cd_" + k)}</h2>${x.map(d => docRow(d, adm)).join("") || `<p>${t("cd_none")}</p>`}</div>`; };
+  return add + part("outline") + part("rules");
 };
 
 CT.materials = async b => {
@@ -503,7 +530,7 @@ views.timetable = async () => {
 };
 
 // ---------- my files (v0.8.37): every file the person can open, in one list with a search ----------
-const MF_KINDS = ["material", "assignment", "my_work", "tutorial", "my_tutorial_answer", "slip", "receipt"];
+const MF_KINDS = ["class_doc", "material", "assignment", "my_work", "tutorial", "my_tutorial_answer", "slip", "receipt"];
 DO.mfOpen = async d => { await viewFile(d.path, d.name); return false; };
 views.my_files = async () => {
   const r = await api("/my/files"), f = S.mff || {};
