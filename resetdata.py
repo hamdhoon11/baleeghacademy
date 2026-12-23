@@ -9,7 +9,7 @@
 KEPT:    every admin account (login ID, password, permissions), the settings, the activity log (it cannot be deleted by design, and it
          records who cleared the data and when), the ID and receipt number counters (so a number is never given out twice) unless
          reset_numbers is true (then student, teacher, enrolment and receipt numbers start again from 1; admin IDs never restart).
-DELETED: teacher and student accounts, courses, batches, enrolments, applications, classes, attendance, assignments, answers, grades,
+DELETED: teacher, student and invigilator accounts, courses, batches, enrolments, applications, classes, attendance, assignments, answers, grades,
          materials, recordings, tutorials, invoices, payments, slips, discounts, families, expenses and categories, monthly expenses,
          teacher earnings and payments, notifications, reminders, password requests, and every uploaded file.
 
@@ -44,7 +44,9 @@ LABELS = {"users": "Teacher and student accounts", "students": "Student profiles
           "office_notes": "Office notes",   # v0.8.76
           "test_papers": "Test papers", "test_paper_files": "Test paper files", "test_paper_comments": "Test paper comments",   # v0.8.73
           "class_docs": "Course outlines and rules",   # v0.8.84
-          "removal_requests": "Deletion and void requests"}   # v0.8.77
+          "removal_requests": "Deletion and void requests",
+          "final_tests": "Final tests", "final_test_invigilators": "Final test invigilators", "final_test_students": "Final test access",
+          "final_test_events": "Final test log", "final_test_messages": "Final test messages", "final_test_signals": "Final test camera connections"}   # v0.8.77
 
 
 def table_refs(script):

@@ -2,6 +2,7 @@
 
   student_code  BAL/<COURSE CODE>/<NNN>     permanent, from the course of the student's first enrolment (BAL/STU/NNN if none)
   teacher_code  BAL/T/<NNN>
+  invigilator   BAL/I/<NNN>                 sign-in ID only (v0.8.85)
   enrol_code    BAL/<COURSE CODE>/E<NNN>    one per enrolment row; the "E" keeps it apart from the student's own ID
   courses.code  2 to 8 capitals or digits (AL1, G8M), unique across courses and tuition classes
 
@@ -72,6 +73,10 @@ def admin_login_for(conn):
     return _alloc(conn, "admin", lambda n: f"{ORG}/A/{n:03d}", "users", "login_id")
 
 
+def invigilator_login_for(conn):   # v0.8.85
+    return _alloc(conn, "invigilator", lambda n: f"{ORG}/I/{n:03d}", "users", "login_id")
+
+
 def enrol_code_for(conn, course_code):
     return _alloc(conn, f"enrol:{course_code}", lambda n: f"{ORG}/{course_code}/E{n:03d}", "enrollments", "enrol_code")
 
@@ -89,7 +94,7 @@ _PENDING = ("SELECT (SELECT COUNT(*) FROM courses WHERE code IS NULL), (SELECT C
             "(SELECT COUNT(*) FROM students s WHERE s.student_code IS NULL{students}), (SELECT COUNT(*) FROM enrollments WHERE enrol_code IS NULL), "
             "(SELECT COUNT(*) FROM users u WHERE u.role='student' AND NOT EXISTS (SELECT 1 FROM students s WHERE s.user_id=u.id)), "
             "(SELECT COUNT(*) FROM users u WHERE u.role='teacher' AND NOT EXISTS (SELECT 1 FROM teachers t WHERE t.user_id=u.id)), "
-            "(SELECT COUNT(*) FROM users u WHERE u.login_id IS NULL AND (u.role='admin' OR EXISTS (SELECT 1 FROM students s WHERE s.user_id=u.id AND s.student_code IS NOT NULL) "
+            "(SELECT COUNT(*) FROM users u WHERE u.login_id IS NULL AND (u.role IN ('admin','invigilator') OR EXISTS (SELECT 1 FROM students s WHERE s.user_id=u.id AND s.student_code IS NOT NULL) "
             "OR EXISTS (SELECT 1 FROM teachers t WHERE t.user_id=u.id AND t.teacher_code IS NOT NULL)))")
 
 
@@ -142,7 +147,7 @@ def fill_missing(conn, unenrolled_students=True):
     # 5. login IDs (Session 11): a student or teacher signs in with their own code, an admin gets BAL/A/NNN. Someone with no code yet gets one later.
     for u in conn.execute("SELECT u.id, u.role, s.student_code, t.teacher_code FROM users u LEFT JOIN students s ON s.user_id=u.id LEFT JOIN teachers t ON t.user_id=u.id "
                           "WHERE u.login_id IS NULL ORDER BY u.id").fetchall():
-        code = u["student_code"] if u["role"] == "student" else u["teacher_code"] if u["role"] == "teacher" else admin_login_for(conn)
+        code = u["student_code"] if u["role"] == "student" else u["teacher_code"] if u["role"] == "teacher" else invigilator_login_for(conn) if u["role"] == "invigilator" else admin_login_for(conn)
         if code and conn.execute("UPDATE users SET login_id=? WHERE id=? AND login_id IS NULL", (code, u["id"])).rowcount:
             rep["login_ids"].append((u["id"], code))
     return rep

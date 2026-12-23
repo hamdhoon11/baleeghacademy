@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   full_name TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('admin','teacher','student')),
+  role TEXT NOT NULL CHECK (role IN ('admin','teacher','student','invigilator')),
   phone TEXT,
   lang TEXT NOT NULL DEFAULT 'en' CHECK (lang IN ('en','dv')),
   is_active INTEGER NOT NULL DEFAULT 1,
@@ -938,3 +938,84 @@ CREATE TABLE IF NOT EXISTS office_update_reads (
   seen_version TEXT NOT NULL,
   seen_at TEXT NOT NULL
 );
+-- v0.8.85: final tests (finaltest.py). The admin sets the test up, chooses the invigilators and gives students access; the invigilator watches.
+CREATE TABLE IF NOT EXISTS final_tests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  batch_id INTEGER NOT NULL REFERENCES batches(id),
+  title TEXT NOT NULL,
+  test_url TEXT,                            -- the link to the test (Google Form or other); students get it only while the test runs
+  embed INTEGER NOT NULL DEFAULT 1,         -- 1 = shown inside the test area, 0 = opened in a new tab
+  starts_at TEXT NOT NULL,                  -- UTC, like every other time in the portal
+  duration_min INTEGER NOT NULL,
+  early_min INTEGER NOT NULL DEFAULT 15,    -- the test area opens this long before the start
+  late_min INTEGER NOT NULL DEFAULT 15,     -- after this nobody new may enter (0 = no limit)
+  handin_min INTEGER NOT NULL DEFAULT 2,    -- time to press Submit after the time is up
+  extra_min INTEGER NOT NULL DEFAULT 0,     -- time added for everyone during the test
+  camera TEXT NOT NULL DEFAULT 'required' CHECK (camera IN ('required','optional','off')),
+  mic INTEGER NOT NULL DEFAULT 0,           -- 1 = the invigilator can listen
+  rules TEXT,                               -- empty = the rules in Settings
+  ended_at TEXT,
+  ended_by INTEGER REFERENCES users(id),
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_final_tests_batch ON final_tests(batch_id);
+CREATE TABLE IF NOT EXISTS final_test_invigilators (
+  test_id INTEGER NOT NULL REFERENCES final_tests(id),
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  PRIMARY KEY (test_id, user_id)
+);
+-- one row = this student was given access to this test by an admin
+CREATE TABLE IF NOT EXISTS final_test_students (
+  test_id INTEGER NOT NULL REFERENCES final_tests(id),
+  student_id INTEGER NOT NULL REFERENCES users(id),
+  granted_by INTEGER REFERENCES users(id),
+  granted_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'allowed' CHECK (status IN ('allowed','in','finished','removed')),
+  client_id TEXT,                           -- the one device or tab that is in the test area now
+  entered_at TEXT,
+  finished_at TEXT,
+  last_seen_at TEXT,
+  late_ok INTEGER NOT NULL DEFAULT 0,
+  extra_min INTEGER NOT NULL DEFAULT 0,
+  cam INTEGER NOT NULL DEFAULT 0,
+  mic INTEGER NOT NULL DEFAULT 0,
+  away INTEGER NOT NULL DEFAULT 0,
+  away_count INTEGER NOT NULL DEFAULT 0,
+  hand INTEGER NOT NULL DEFAULT 0,
+  frame TEXT,                               -- latest still picture only (base64 JPEG); emptied when the student finishes. No video is ever stored
+  frame_at TEXT,
+  PRIMARY KEY (test_id, student_id)
+);
+CREATE TABLE IF NOT EXISTS final_test_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  test_id INTEGER NOT NULL REFERENCES final_tests(id),
+  student_id INTEGER REFERENCES users(id),
+  kind TEXT NOT NULL,
+  detail TEXT,
+  by_user INTEGER REFERENCES users(id),
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_final_test_events ON final_test_events(test_id, id);
+CREATE TABLE IF NOT EXISTS final_test_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  test_id INTEGER NOT NULL REFERENCES final_tests(id),
+  student_id INTEGER REFERENCES users(id),  -- the student it is from or to; NULL = to everyone in the test
+  from_staff INTEGER NOT NULL DEFAULT 0,
+  user_id INTEGER REFERENCES users(id),
+  body TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_final_test_messages ON final_test_messages(test_id, id);
+-- short notes the two browsers exchange to connect the camera directly; read once and deleted
+CREATE TABLE IF NOT EXISTS final_test_signals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  test_id INTEGER NOT NULL REFERENCES final_tests(id),
+  to_peer TEXT NOT NULL,
+  from_peer TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  data TEXT,
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_final_test_signals ON final_test_signals(test_id, to_peer);

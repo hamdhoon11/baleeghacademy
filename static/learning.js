@@ -255,9 +255,9 @@ views.classroom = async () => {
   if (!bs.length) return `<h1>${t("classroom")}</h1><div class="panel"><p>${t("empty")}</p></div>`;
   if (S.user.role === "teacher" && bs.some(b => b.id === S.sb)) S.cb = S.sb;   // a teacher works in the batch chosen in the header (Session 15)
   if (!bs.some(b => b.id === S.cb)) S.cb = bs[0].id;
-  const tab = CT[S.ct] ? S.ct : "attendance", b = bs.find(x => x.id === S.cb);
+  const tab = CT[S.ct] && (S.ct !== "final_test" || S.user.role !== "admin" || S.user.tabs.includes("final_test")) ? S.ct : "attendance", b = bs.find(x => x.id === S.cb);
   const sel = S.user.role === "teacher" ? `<h2>${esc(b.course_name)} · ${esc(b.code)}</h2>` : `<label>${t("select_batch")}<select data-ch="batch">${bs.map(x => `<option value="${x.id}" ${x.id === S.cb ? "selected" : ""}>${esc(x.course_name)} · ${esc(x.code)}${S.user.role === "admin" && x.teacher_name ? " (" + esc(x.teacher_name) + ")" : ""}</option>`).join("")}</select></label>`;
-  const keys = ["attendance", "assignments", "gradebook", "class_docs", "materials", "recordings", "schedule"];
+  const keys = ["attendance", "assignments", "gradebook", "class_docs", "materials", "recordings", "schedule", ...(S.user.role !== "admin" || S.user.tabs.includes("final_test") ? ["final_test"] : [])];   // v0.8.85: an admin needs the Final test area
   const body = await CT[tab](b);
   const sa = tab === "assignments" && S.aid ? (S.ctAssign || {}) : null;   // the open assignment's title, for the breadcrumb
   return `${sa && sa.title ? crumb([{label: t("classroom"), patch: {aid: null}}, {label: sa.title}]) : ""}<h1>${t("classroom")}</h1><div class="panel">${sel}</div>${tabs({id: "classroom", items: keys.map(k => [k, t(k)]), current: tab, onSelect: ctSelect, label: t("classroom")})}` + body;

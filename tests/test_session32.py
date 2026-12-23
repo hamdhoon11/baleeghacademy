@@ -9,6 +9,7 @@ warnings.simplefilter("ignore", ResourceWarning)   # Flask's test client leaves 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, ROOT)
 PW = "Passw0rd!x1"; PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"; MVT = dt.timezone(dt.timedelta(hours=5))
 ALL = ("admin", "teacher", "student"); AT = ("admin", "teacher"); AS = ("admin", "student")
+AI = ("admin", "invigilator"); AIS = ("admin", "invigilator", "student"); FT4 = ("admin", "teacher", "student", "invigilator")
 # (method, rule) -> roles allowed. Everything not listed here must be admin only.
 OPEN = {
  ("GET", "/api/assignments"): ALL, ("PATCH", "/api/assignments/<int:aid>"): AT, ("DELETE", "/api/assignments/<int:aid>"): AT, ("GET", "/api/assignments/<int:aid>/attachment"): ALL,
@@ -56,6 +57,12 @@ OPEN = {
  ("GET", "/api/office/tasks/<int:tid>"): AT, ("POST", "/api/office/tasks/<int:tid>/status"): AT, ("POST", "/api/office/tasks/<int:tid>/comments"): AT,
  # v0.8.70: phone pop-ups: everyone signed in manages their own devices
  ("GET", "/api/push/key"): ALL, ("POST", "/api/push/subscribe"): ALL, ("POST", "/api/push/unsubscribe"): ALL, ("POST", "/api/push/test"): ALL,
+ # v0.8.85: final tests. Invigilators watch only the tests an admin gave them; students need the access an admin gives (finaltest.py, tests/test_v0885.py).
+ ("GET", "/api/final-tests"): FT4, ("GET", "/api/final-tests/<int:tid>"): AT, ("GET", "/api/final-tests/<int:tid>/monitor"): AI,
+ ("POST", "/api/final-tests/<int:tid>/students/<int:sid>/action"): AI, ("GET", "/api/final-tests/<int:tid>/students/<int:sid>/frame"): AI,
+ ("POST", "/api/final-tests/<int:tid>/add-time"): AI, ("POST", "/api/final-tests/<int:tid>/end"): AI, ("POST", "/api/final-tests/<int:tid>/enter"): ("student",),
+ ("POST", "/api/final-tests/<int:tid>/beat"): ("student",), ("POST", "/api/final-tests/<int:tid>/frame"): ("student",), ("POST", "/api/final-tests/<int:tid>/finish"): ("student",),
+ ("POST", "/api/final-tests/<int:tid>/messages"): AIS, ("POST", "/api/final-tests/<int:tid>/signal"): AIS,
 }
 # admin-only routes with no permission area: each checks inside the route, and test_03 / test_04 prove it.
 NO_AREA = {("GET", "/api/admin/dashboard"), ("GET", "/api/dashboard"), ("GET", "/api/admin/todo"), ("GET", "/api/users"), ("POST", "/api/whatsapp/prepare"), ("POST", "/api/whatsapp/sent"),
@@ -67,7 +74,7 @@ NO_AREA = {("GET", "/api/admin/dashboard"), ("GET", "/api/dashboard"), ("GET", "
            ("POST", "/api/removals/<int:rid>/cancel"), ("GET", "/api/removals/trail"), ("GET", "/api/removals/trail.pdf"),
            ("GET", "/api/admin/presence/summary"), ("GET", "/api/admin/accounts/<int:uid>/history"), ("POST", "/api/admin/accounts/bulk"),
            ("POST", "/api/admin/accounts/signout-all")}
-AREA = [("/api/applications", "admissions"), ("/api/announcements", "classroom"), ("/api/class-docs", "classroom"), ("/api/audit", "audit"), ("/api/discounts", "fees"), ("/api/families", "fees"), ("/api/fees", "fees"),
+AREA = [("/api/final-tests", "final_test"), ("/api/applications", "admissions"), ("/api/announcements", "classroom"), ("/api/class-docs", "classroom"), ("/api/audit", "audit"), ("/api/discounts", "fees"), ("/api/families", "fees"), ("/api/fees", "fees"),
         ("/api/invoices", "fees"), ("/api/payments", "fees"), ("/api/slips", "fees"), ("/api/revenue-types", "fees"), ("/api/students", "fees"), ("/api/earnings", "finance"), ("/api/expense", "finance"), ("/api/finance", "finance"), ("/api/recurring-expenses", "finance"),
         ("/api/enrollments/<int:eid>/void-open-invoices", "fees"), ("/api/enrollment", "enrollments"), ("/api/import/enrolments", "enrollments"), ("/api/import/courses", "courses"), ("/api/import/batches", "batches"), ("/api/import/expenses", "finance"), ("/api/import/revenue", "fees"), ("/api/import", "people"),
         ("/api/settings", "settings"), ("/api/admin/storage", "settings"), ("/api/admin/reset-data", "settings"), ("/api/password-help", "people"), ("/api/notifications", "settings"), ("/api/student-information", "student_information"), ("/api/teacher-information", "teacher_information"),
@@ -159,7 +166,7 @@ class S32(unittest.TestCase):
             "expense-categories": i["exp_cat"], "expenses": i["expense"], "families": i["family"], "invoices": i["invoice"], "materials": i["material"], "notifications": 1, "payments": i["payment"],
             "recordings": i["recording"], "slips": i["slip"], "student-information": W["s1"][0], "submissions": i["submission"], "substitutions": 1, "teacher-information": W["t1"][0],
             "tutorial-submissions": i["tut_sub"], "tutorials": i["tutorial"], "users": W["s1"][0], "student-history": W["s1"][0], "members": W["s1"][0], "students": W["s1"][0], "recurring-expenses": 1, "revenue-types": 1, "accounts": W["s1"][0],
-            "messages": 1, "folders": 1, "files": 1, "interest": 1, "posts": 1, "comments": 1, "docs": 1, "threads": 1, "tasks": 1, "papers": 1, "notes": 1, "class-docs": 1, "removals": 1})   # v0.8.70: Office   # v0.8.58: Teachers' room (an id that does not exist: refusals come first, allowed calls 404)
+            "messages": 1, "folders": 1, "files": 1, "interest": 1, "posts": 1, "comments": 1, "docs": 1, "threads": 1, "tasks": 1, "papers": 1, "notes": 1, "class-docs": 1, "removals": 1, "final-tests": 1})   # v0.8.70: Office   # v0.8.58: Teachers' room (an id that does not exist: refusals come first, allowed calls 404)
         cls.P = {"none": {}, "admin": W["A"], "lim": W["H_lim"], "t1": W["H_t1"], "t2": W["H_t2"], "t3": W["H_t3"], "s1": W["H_s1"], "s2": W["H_s2"], "sw": W["H_sw"]}
         cls.ROLE = {"admin": "admin", "lim": "admin", "t1": "teacher", "t2": "teacher", "t3": "teacher", "s1": "student", "s2": "student", "sw": "student"}
 

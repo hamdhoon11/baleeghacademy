@@ -637,3 +637,6 @@
 
 ## Done: v0.8.84 (see CHANGES-v0.8.84.md)
 - class_docs table + classdocs.py: Classroom -> Outline and rules (admin uploads, teachers read; students on Materials). scope batch|course|all. Link classroom:<id>:docs. Tests: test_v0884.py, e2e_v0884.py. Also run on a local PostgreSQL 16.
+
+## Done: v0.8.85 (see CHANGES-v0.8.85.md)
+- finaltest.py + static/finaltest.js: final tests, role `invigilator` (login BAL/I/NNN), area `final_test`, WebRTC camera with polling signals and still-picture fallback. Tests: test_v0885.py (TEST_PG_URL runs it on PostgreSQL), e2e_v0885.py.
