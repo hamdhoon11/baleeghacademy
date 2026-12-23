@@ -57,7 +57,7 @@ OPEN = {
  ("GET", "/api/office/tasks/<int:tid>"): AT, ("POST", "/api/office/tasks/<int:tid>/status"): AT, ("POST", "/api/office/tasks/<int:tid>/comments"): AT,
  # v0.8.70: phone pop-ups: everyone signed in manages their own devices
  ("GET", "/api/push/key"): ALL, ("POST", "/api/push/subscribe"): ALL, ("POST", "/api/push/unsubscribe"): ALL, ("POST", "/api/push/test"): ALL,
- # v0.8.84: final tests. Invigilators watch only the tests an admin gave them; students need the access an admin gives (finaltest.py, tests/test_v0884.py).
+ # v0.8.85: final tests. Invigilators watch only the tests an admin gave them; students need the access an admin gives (finaltest.py, tests/test_v0885.py).
  ("GET", "/api/final-tests"): FT4, ("GET", "/api/final-tests/<int:tid>"): AT, ("GET", "/api/final-tests/<int:tid>/monitor"): AI,
  ("POST", "/api/final-tests/<int:tid>/students/<int:sid>/action"): AI, ("GET", "/api/final-tests/<int:tid>/students/<int:sid>/frame"): AI,
  ("POST", "/api/final-tests/<int:tid>/add-time"): AI, ("POST", "/api/final-tests/<int:tid>/end"): AI, ("POST", "/api/final-tests/<int:tid>/enter"): ("student",),

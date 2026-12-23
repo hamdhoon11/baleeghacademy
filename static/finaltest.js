@@ -1,4 +1,4 @@
-/* v0.8.84: Final tests (finaltest.py).
+/* v0.8.85: Final tests (finaltest.py).
    - views.final_test: the tab. Admins set tests up and give access; invigilators open their room; students read the rules and enter.
    - CT.final_test: the same list inside Classroom, for one batch (teachers: to look only).
    - FT: the two live rooms, the student's test area and the invigilator's room. They sit in #ftroom, on top of the page and OUTSIDE #root, so a redraw of the

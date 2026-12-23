@@ -1,4 +1,4 @@
-"""v0.8.84: final tests with an invigilator (finaltest.py)."""
+"""v0.8.85: final tests with an invigilator (finaltest.py)."""
 import base64, datetime as dt, json, os, sqlite3, sys, tempfile, unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, ROOT)
 PW = "Passw0rd!x1"; MVT = dt.timezone(dt.timedelta(hours=5)); CL, CL2 = "client0001", "client0002"
@@ -6,7 +6,7 @@ FORM = "https://docs.google.com/forms/d/e/abc/viewform?usp=sf_link"
 JPG = base64.b64encode(b"\xff\xd8\xff\xe0" + b"x" * 200).decode()
 
 
-class V0884(unittest.TestCase):
+class V0885(unittest.TestCase):
     def setUp(self):
         os.environ.update(PORTAL_SKIP_FORCED_CHANGE="1", PORTAL_PHONE_OPTIONAL="1", ADMIN_EMAIL="admin@m.test", ADMIN_PASSWORD="AdminPass123")
         self.path = os.path.join(tempfile.mkdtemp(), "t.db"); os.environ["DATABASE_PATH"] = self.path

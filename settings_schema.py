@@ -45,7 +45,7 @@ GROUPS = [
         S("join_early_min", "number", "15", "Join class button appears (minutes before start)", min=0, max=120),
         S("low_attendance_pct", "number", "75", "Low attendance warning below (%)", min=0, max=100),
     ]),
-    # v0.8.84: final tests (finaltest.py)
+    # v0.8.85: final tests (finaltest.py)
     ("final_test", "Final test", "Used in every final test. The date, time, link and invigilator are set on each test (Classroom, Final test).", [
         S("final_test_rules", "longtext", FINAL_TEST_RULES, "Test rules", "One rule on each line. Students must accept them before they enter. A single test can have its own rules instead."),
         S("turn_url", "text", "", "Video relay address (optional)", "A TURN server address such as turn:relay.example.com:3478. Helps the live camera connect on strict mobile networks. "
@@ -106,7 +106,7 @@ ROLE_AREAS = {
     "admin": ("admissions", "courses", "batches", "classroom", "people", "enrollments", "fees", "settings", "audit", "tutorials", "create_tutorials", "class_links", "add_recordings", "student_information", "teacher_information", "finance", "staff_room", "write_posts", "office", "final_test"),
     "teacher": ("classroom", "tutorials", "create_tutorials", "class_links", "add_recordings", "edit_grades", "cancel_class", "staff_room", "write_posts"),
     "student": ("assignments", "progress", "materials", "recordings", "fees", "tutorials", "submit_tutorial_work"),
-    "invigilator": (),   # v0.8.84: nothing to tick; an invigilator sees only the final tests an admin gives them (finaltest.py)
+    "invigilator": (),   # v0.8.85: nothing to tick; an invigilator sees only the final tests an admin gives them (finaltest.py)
 }
 # "tutorials" lets a person open the Tutorials tab and read. "create_tutorials" (teachers, admins) lets them post tutorials and see the
 # answers; "submit_tutorial_work" (students) lets them send an answer. These two are abilities, not tabs.
@@ -127,7 +127,7 @@ ROLE_AREAS = {
 # "office" (admins; v0.8.70) opens the Office: admin chats, tasks and the office documents library. Part of a full admin's "everything"; a
 # limited admin needs it ticked. Teachers need no area: every teacher has the Office tab and sees only the chats they were added to and the
 # tasks given to them, so an admin can always reach any teacher there. Only the superadmin approves tasks.
-# "final_test" (admins; v0.8.84) sets up final tests, gives students access and lets the admin watch any test. Part of a full admin's
+# "final_test" (admins; v0.8.85) sets up final tests, gives students access and lets the admin watch any test. Part of a full admin's
 # "everything". Students have the tab without an area: what opens a test is the access an admin gives for that test.
 # READING the Notice board needs no area: the "posts" tab is open to everyone, like Home.
 OPT_IN = {"teacher": ("edit_grades", "cancel_class")}

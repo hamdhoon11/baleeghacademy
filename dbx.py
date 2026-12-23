@@ -206,7 +206,7 @@ def upgrade_v0864(conn):
             conn.execute("UPDATE revenue_types SET ledger_code=? WHERE code=? AND ledger_code IS NULL", (ledger, code))
 
 
-def upgrade_v0884(conn):
+def upgrade_v0885(conn):
     """The position "invigilator": the users table of an older database allows only admin, teacher and student. Only the rule is loosened;
     no row changes. SQLite: the stored table definition is edited in place, as in upgrade_v0845."""
     if conn.pg:
@@ -225,7 +225,7 @@ def upgrade_v0884(conn):
     conn.raw.execute(f"PRAGMA schema_version={ver + 1}")
     conn.raw.execute("PRAGMA writable_schema=OFF")
     bad = conn.raw.execute("PRAGMA integrity_check").fetchone()[0]
-    if bad != "ok": raise RuntimeError("v0.8.84 upgrade: integrity check failed: " + str(bad))
+    if bad != "ok": raise RuntimeError("v0.8.85 upgrade: integrity check failed: " + str(bad))
 
 
 class Conn:
@@ -357,7 +357,7 @@ def init_schema(conn, base):
         if col not in bcols: conn.execute(f"ALTER TABLE batches ADD COLUMN {col} {decl}")
     if "is_head" not in conn.columns("teachers"): conn.execute("ALTER TABLE teachers ADD COLUMN is_head INTEGER NOT NULL DEFAULT 0")   # v0.8.58: head teacher
     upgrade_v0864(conn)
-    upgrade_v0884(conn)   # v0.8.84: the position "invigilator"
+    upgrade_v0885(conn)   # v0.8.85: the position "invigilator"
     pcols = conn.columns("payments")   # v0.8.81: a payment recorded without a slip can be marked "no slip needed"
     for col, typ in (("no_slip_reason", "TEXT"), ("no_slip_by", "INTEGER REFERENCES users(id)"), ("no_slip_at", "TEXT")):
         if col not in pcols: conn.execute(f"ALTER TABLE payments ADD COLUMN {col} {typ}")

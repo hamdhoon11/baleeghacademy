@@ -923,7 +923,7 @@ CREATE TABLE IF NOT EXISTS office_update_reads (
   seen_version TEXT NOT NULL,
   seen_at TEXT NOT NULL
 );
--- v0.8.84: final tests (finaltest.py). The admin sets the test up, chooses the invigilators and gives students access; the invigilator watches.
+-- v0.8.85: final tests (finaltest.py). The admin sets the test up, chooses the invigilators and gives students access; the invigilator watches.
 CREATE TABLE IF NOT EXISTS final_tests (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   batch_id INTEGER NOT NULL REFERENCES batches(id),

@@ -1,4 +1,4 @@
-"""v0.8.84: Final tests. An admin sets a test up, gives students access and chooses the invigilator, who watches the test live.
+"""v0.8.85: Final tests. An admin sets a test up, gives students access and chooses the invigilator, who watches the test live.
 
 Who does what
   Admin (area "final_test")  makes the test (Classroom -> Final test): link, date, time, length, rules, camera, invigilators; ticks which students

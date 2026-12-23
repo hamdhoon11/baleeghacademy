@@ -635,5 +635,5 @@
 ## Done: v0.8.82 (see CHANGES-v0.8.82.md)
 - batches.last_class_date/test_date/test_time/apply_closed (dbx init_schema, schema.sql). learning.occurrences(): kind "class"|"test", nothing after last_class_date except held; /my/home classes_ended. fees.after_end(): no monthly invoice for months after the last class month (generate, first invoice, back_bill, invoice_for_month; reason batch_ended). Public batches/apply skip apply_closed, closed and ended batches. Tests: test_v0882.py, e2e_v0882.py. 679 unit tests; only the two test_v0870 push tests fail (environment, as before).
 
-## Done: v0.8.84 (see CHANGES-v0.8.84.md)
-- finaltest.py + static/finaltest.js: final tests, role `invigilator` (login BAL/I/NNN), area `final_test`, WebRTC camera with polling signals and still-picture fallback. Tests: test_v0884.py (TEST_PG_URL runs it on PostgreSQL), e2e_v0884.py.
+## Done: v0.8.85 (see CHANGES-v0.8.85.md)
+- finaltest.py + static/finaltest.js: final tests, role `invigilator` (login BAL/I/NNN), area `final_test`, WebRTC camera with polling signals and still-picture fallback. Tests: test_v0885.py (TEST_PG_URL runs it on PostgreSQL), e2e_v0885.py.

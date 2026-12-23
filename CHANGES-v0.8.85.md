@@ -1,4 +1,4 @@
-# v0.8.84: Final tests with an invigilator
+# v0.8.85: Final tests with an invigilator
 
 Asked: a final test section in the classroom with the rules; a new position, the academy invigilator, who joins the test from the admin side;
 the admin puts in the test link and the test settings; a test area in the portal that a student can open only with special access from an admin,
@@ -54,15 +54,15 @@ Everyone's time ends at the same moment; entering late gives no extra time. Afte
   portal never touches the camera or the test.
 - **Camera:** the invigilator's page sends `want`, the student's page answers with `offer`, then `answer`, as rows in `final_test_signals` that each side polls
   (Vercel has no sockets). Not live after 8 seconds: `snap` asks for still pictures.
-- **Role `invigilator`:** `app.auth()` refuses it on every route that does not name it, except `INVIGILATOR_PATHS`. `dbx.upgrade_v0884` loosens the role rule.
+- **Role `invigilator`:** `app.auth()` refuses it on every route that does not name it, except `INVIGILATOR_PATHS`. `dbx.upgrade_v0885` loosens the role rule.
 - `settings_schema.py`: area `final_test`, settings `final_test_rules`, `turn_url`, `turn_username`, `turn_credential`.
 
 ## Checks run
 - **Unit tests:** whole suite, **690 pass**. When two test files run at the same time, six in `test_session28` clash; they pass on their own, and it was so before.
-- **New `tests/test_v0884.py`** (9 tests): the position and everything it is refused, setting up, access, times and the link, late entry, one device at a
+- **New `tests/test_v0885.py`** (9 tests): the position and everything it is refused, setting up, access, times and the link, late entry, one device at a
   time, extra time, removing, messages, still pictures, the camera notes (nobody can write as someone else), removing people, upgrading an older database.
 - `e2e_navigation`, `e2e_permissions` and `e2e_presence` still pass.
-- **Browser: new `tests/e2e_v0884.py`**, three people at once with Chrome's pretend camera, student at 390 px and 1280 px, **all pass**: the account, the setup,
+- **Browser: new `tests/e2e_v0885.py`**, three people at once with Chrome's pretend camera, student at 390 px and 1280 px, **all pass**: the account, the setup,
   locked and given access, the camera check, live pictures over a real WebRTC connection, start, leaving the page, hand, messages, added time, voice, listening,
   camera off and on, reload, still pictures when live is blocked, remove and let back in, finish, end and close.
 - **PostgreSQL 16:** the new unit tests pass on it, and a v0.8.83 database upgrades.

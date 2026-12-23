@@ -2,7 +2,7 @@
 
   student_code  BAL/<COURSE CODE>/<NNN>     permanent, from the course of the student's first enrolment (BAL/STU/NNN if none)
   teacher_code  BAL/T/<NNN>
-  invigilator   BAL/I/<NNN>                 sign-in ID only (v0.8.84)
+  invigilator   BAL/I/<NNN>                 sign-in ID only (v0.8.85)
   enrol_code    BAL/<COURSE CODE>/E<NNN>    one per enrolment row; the "E" keeps it apart from the student's own ID
   courses.code  2 to 8 capitals or digits (AL1, G8M), unique across courses and tuition classes
 
@@ -73,7 +73,7 @@ def admin_login_for(conn):
     return _alloc(conn, "admin", lambda n: f"{ORG}/A/{n:03d}", "users", "login_id")
 
 
-def invigilator_login_for(conn):   # v0.8.84
+def invigilator_login_for(conn):   # v0.8.85
     return _alloc(conn, "invigilator", lambda n: f"{ORG}/I/{n:03d}", "users", "login_id")
 
 

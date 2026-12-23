@@ -246,7 +246,7 @@ def create_app(config=None):
                     return jsonify(error="You must change your temporary password first", code="password_change_required"), 403
                 if roles and u["role"] not in roles:
                     return err("You do not have access to this", 403)
-                # v0.8.84: a route open to "everyone signed in" does not include invigilators unless it is listed here (they see their tests and nothing else)
+                # v0.8.85: a route open to "everyone signed in" does not include invigilators unless it is listed here (they see their tests and nothing else)
                 if not roles and u["role"] == "invigilator" and not request.path.startswith(INVIGILATOR_PATHS):
                     return err("You do not have access to this", 403)
                 area = perm.get(u["role"]) if isinstance(perm, dict) else perm
@@ -1489,7 +1489,7 @@ def create_app(config=None):
     learning.register(app, ns)
     import staffroom; staffroom.register(app, ns)
     import office; office.register(app, ns)   # v0.8.70: Office (admin chats, tasks with superadmin approval, office documents)   # v0.8.58: Teachers' room (chat and teachers' guide)
-    import finaltest; finaltest.register(app, ns, lambda: app.config["NOW"]() if app.config.get("NOW") else dt.datetime.now(MVT), setting)   # v0.8.84: final tests with an invigilator
+    import finaltest; finaltest.register(app, ns, lambda: app.config["NOW"]() if app.config.get("NOW") else dt.datetime.now(MVT), setting)   # v0.8.85: final tests with an invigilator
     import interest; interest.register(app, ns)   # v0.8.60: Interest list (people who want to join a batch)
     import posts; posts.register(app, ns)   # v0.8.63: Notice board (posts, announcements, videos, comments, seen by)
     import filecheck
