@@ -372,10 +372,9 @@ const MR = (() => {
       const key = presenter + (r.show ? r.show.kind : "");
       if (r.stageKey !== key) { r.stageKey = key; st.innerHTML = "";
         if (r.show && r.show.canvas) { st.appendChild(r.show.canvas); st.insertAdjacentHTML("beforeend", `<div class="mr-pg"><button class="btn sm" data-mr="page" data-by="-1" aria-label="${esc(t("Previous page"))}">◀</button><span>${r.show.n + 1} / ${r.show.total}</span><button class="btn sm" data-mr="page" data-by="1" aria-label="${esc(t("Next page"))}">▶</button></div>`); }
-        else if (r.show) st.innerHTML = `<p class="ft-no">${t("Everyone sees your screen now.")}</p>`;
         else { st.innerHTML = `<video playsinline autoplay muted></video>`; }
         st.insertAdjacentHTML("beforeend", `<span class="mr-cap"><bdi>${esc(presenter === r.me ? t("You are presenting") : t("{n} is presenting").replace("{n}", pr.name))}</bdi></span>`); }
-      const v = st.querySelector("video"); if (v && r.eng) attach(v, r.eng.track(presenter, "screen"));
+      const v = st.querySelector("video"); if (v && (r.show || r.eng)) attach(v, r.show ? r.out.screen : r.eng.track(presenter, "screen"));   // v0.8.88: your own shared screen too
     }
 
     // the list of people
