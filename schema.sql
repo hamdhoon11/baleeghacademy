@@ -1044,3 +1044,63 @@ CREATE TABLE IF NOT EXISTS final_test_signals (
   at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_final_test_signals ON final_test_signals(test_id, to_peer);
+
+-- v0.8.87: Meeting room (meetings.py): meetings and orientations held inside the portal. Nothing said or shown is stored; messages and attendance are.
+CREATE TABLE IF NOT EXISTS meetings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  note TEXT,
+  audience TEXT NOT NULL CHECK (audience IN ('everyone','staff','students','batch')),
+  batch_id INTEGER REFERENCES batches(id),
+  starts_at TEXT NOT NULL,                  -- UTC
+  duration_min INTEGER NOT NULL DEFAULT 60,
+  present TEXT NOT NULL DEFAULT 'hosts' CHECK (present IN ('hosts','everyone')),   -- who may present
+  presenter_id INTEGER REFERENCES users(id),
+  mode TEXT,                                -- how the people inside are connected now: direct or livekit
+  opened_at TEXT,                           -- when the first host came in (people are told once)
+  ended_at TEXT,
+  ended_by INTEGER REFERENCES users(id),
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_meetings_start ON meetings(starts_at);
+CREATE TABLE IF NOT EXISTS meeting_hosts (
+  meeting_id INTEGER NOT NULL REFERENCES meetings(id),
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  PRIMARY KEY (meeting_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS meeting_people (   -- one row for each person who came
+  meeting_id INTEGER NOT NULL REFERENCES meetings(id),
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  status TEXT NOT NULL DEFAULT 'in' CHECK (status IN ('in','left','removed')),
+  client_id TEXT,                           -- the one device or tab that is in the room now
+  first_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  seconds INTEGER NOT NULL DEFAULT 0,       -- time spent in the room
+  mic INTEGER NOT NULL DEFAULT 0,
+  cam INTEGER NOT NULL DEFAULT 0,
+  hand INTEGER NOT NULL DEFAULT 0,
+  mute_req INTEGER NOT NULL DEFAULT 0,      -- a host asked this page to turn its microphone off
+  PRIMARY KEY (meeting_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS meeting_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  meeting_id INTEGER NOT NULL REFERENCES meetings(id),
+  user_id INTEGER REFERENCES users(id),
+  body TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_meeting_messages ON meeting_messages(meeting_id, id);
+-- short notes two browsers exchange to connect directly; read once and deleted
+CREATE TABLE IF NOT EXISTS meeting_signals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  meeting_id INTEGER NOT NULL REFERENCES meetings(id),
+  to_user INTEGER NOT NULL,                 -- user ids; the rows live for seconds
+  to_client TEXT NOT NULL,
+  from_user INTEGER NOT NULL,
+  from_client TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  data TEXT,
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_meeting_signals ON meeting_signals(meeting_id, to_user);

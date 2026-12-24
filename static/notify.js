@@ -57,6 +57,7 @@
     if (tab === "staff_room" && id) S.srPaper = id;   // v0.8.73: staff_room:<paper id> opens that test paper
     if (tab === "audit" && raw === "removals") S.alTab = "removals";   // v0.8.77: approvals
     if (tab === "final_test" && id && ["admin", "invigilator"].includes(S.user.role)) extra.ft = id;   // v0.8.85
+    if (tab === "meeting_room" && id) S.mrHi = id;   // v0.8.87: that meeting is shown first
     if (tab === "office" && raw) S.ofl = raw;      // v0.8.70: office:c12 = conversation 12, office:t5 = task 5
     if (tab === "fees" && id) { S.fxhl = id; if (S.user.role === "admin") S.fxt = "slips"; }
     if (tab === "classroom" && id) {

@@ -48,10 +48,10 @@ class V0885(unittest.TestCase):
 
     def test_01_the_position(self):
         me = self.ok("get", "/api/auth/me", h=self.I)["user"]
-        self.assertEqual((me["role"], me["tabs"], me["login_id"]), ("invigilator", ["final_test"], "BAL/I/001"))
+        self.assertEqual((me["role"], me["tabs"], me["login_id"]), ("invigilator", ["final_test", "meeting_room"], "BAL/I/001"))
         self.assertEqual(self.ok("get", "/api/auth/me", h=self.I2)["user"]["login_id"], "BAL/I/002")
         # everything else in the portal is closed to an invigilator, also the routes open to "everyone signed in"
-        allowed = ("/api/auth/", "/api/notifications", "/api/push/", "/api/final-tests")
+        allowed = ("/api/auth/", "/api/notifications", "/api/push/", "/api/final-tests", "/api/meetings")   # v0.8.87: meetings meant for staff or everyone
         n = 0
         for rule in self.app.url_map.iter_rules():
             f = self.app.view_functions[rule.endpoint]

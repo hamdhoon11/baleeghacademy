@@ -103,10 +103,10 @@ SETTING_KEYS = tuple(SETTINGS)
 # permissions = NULL on a user means "everything their role has" (a full admin for admins). A list means only those areas.
 # The server uses this list to decide which tabs a person sees AND to refuse every request outside it.
 AREAS = ("admissions", "courses", "batches", "classroom", "people", "enrollments", "fees", "settings", "audit", "tutorials",
-         "assignments", "progress", "materials", "create_tutorials", "submit_tutorial_work", "class_links", "recordings", "add_recordings", "student_information", "teacher_information", "edit_grades", "cancel_class", "finance", "staff_room", "write_posts", "office", "final_test")
+         "assignments", "progress", "materials", "create_tutorials", "submit_tutorial_work", "class_links", "recordings", "add_recordings", "student_information", "teacher_information", "edit_grades", "cancel_class", "finance", "staff_room", "write_posts", "office", "final_test", "hold_meetings")
 ROLE_AREAS = {
-    "admin": ("admissions", "courses", "batches", "classroom", "people", "enrollments", "fees", "settings", "audit", "tutorials", "create_tutorials", "class_links", "add_recordings", "student_information", "teacher_information", "finance", "staff_room", "write_posts", "office", "final_test"),
-    "teacher": ("classroom", "tutorials", "create_tutorials", "class_links", "add_recordings", "edit_grades", "cancel_class", "staff_room", "write_posts"),
+    "admin": ("admissions", "courses", "batches", "classroom", "people", "enrollments", "fees", "settings", "audit", "tutorials", "create_tutorials", "class_links", "add_recordings", "student_information", "teacher_information", "finance", "staff_room", "write_posts", "office", "final_test", "hold_meetings"),
+    "teacher": ("classroom", "tutorials", "create_tutorials", "class_links", "add_recordings", "edit_grades", "cancel_class", "staff_room", "write_posts", "hold_meetings"),
     "student": ("assignments", "progress", "materials", "recordings", "fees", "tutorials", "submit_tutorial_work"),
     "invigilator": (),   # v0.8.85: nothing to tick; an invigilator sees only the final tests an admin gives them (finaltest.py)
 }
@@ -131,14 +131,15 @@ ROLE_AREAS = {
 # tasks given to them, so an admin can always reach any teacher there. Only the superadmin approves tasks.
 # "final_test" (admins; v0.8.85) sets up final tests, gives students access and lets the admin watch any test. Part of a full admin's
 # "everything". Students have the tab without an area: what opens a test is the access an admin gives for that test.
+# "hold_meetings" (admins, teachers; v0.8.87) sets up meetings. Everyone has the "meeting_room" tab and sees the meetings meant for them.
 # READING the Notice board needs no area: the "posts" tab is open to everyone, like Home.
 OPT_IN = {"teacher": ("edit_grades", "cancel_class")}
 # Tabs in the order they are shown. Home, Dashboard and my_information (Session 16, read-only, own data only) need no permission.
 ROLE_TABS = {
-    "admin": ("dashboard", "office", "posts", "admissions", "interest", "courses", "batches", "timetable", "classroom", "final_test", "tutorials", "staff_room", "people", "student_information", "teacher_information", "enrollments", "online", "fees", "finance", "settings", "audit"),
-    "teacher": ("home", "office", "posts", "timetable", "classroom", "tutorials", "staff_room", "my_files", "my_earnings", "my_information"),
-    "student": ("home", "posts", "timetable", "assignments", "progress", "materials", "recordings", "final_test", "fees", "tutorials", "my_files", "my_information"),
-    "invigilator": ("final_test",),
+    "admin": ("dashboard", "office", "posts", "meeting_room", "admissions", "interest", "courses", "batches", "timetable", "classroom", "final_test", "tutorials", "staff_room", "people", "student_information", "teacher_information", "enrollments", "online", "fees", "finance", "settings", "audit"),
+    "teacher": ("home", "office", "posts", "meeting_room", "timetable", "classroom", "tutorials", "staff_room", "my_files", "my_earnings", "my_information"),
+    "student": ("home", "posts", "meeting_room", "timetable", "assignments", "progress", "materials", "recordings", "final_test", "fees", "tutorials", "my_files", "my_information"),
+    "invigilator": ("final_test", "meeting_room"),
 }
 TAB_AREA = {a: a for a in AREAS}   # every tab that is not home/dashboard is guarded by the area of the same name
 TAB_AREA["interest"] = "admissions"   # v0.8.60: the Interest list goes with Admissions

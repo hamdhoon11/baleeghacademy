@@ -383,6 +383,19 @@ label.ft-ok{margin:1.1rem 0;font-size:1rem;color:var(--ink);font-weight:700}
 .ft-pages figure{margin:0 0 1rem}.ft-pages figcaption{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;font-size:.9rem;margin-bottom:.4rem}.ft-pages .ft-sheet{max-width:52rem}
 .ft-dlg{width:min(60rem,96vw);max-height:94vh;border:0;border-radius:var(--r);padding:1rem;overflow:auto}
 .ft-rest{margin-top:1.1rem}.ft-rest .cl{background:#fff;padding:.5rem .8rem}
+.mr-main{flex:1;min-height:0;display:flex;background:#10262b;position:relative}.mr-area{flex:1;min-width:0;display:flex;flex-direction:column;gap:.6rem;padding:.6rem}
+.mr-stage{flex:1 1 0;min-height:0;position:relative;background:#081a1e;border-radius:12px;overflow:hidden;display:flex;align-items:center;justify-content:center}.mr-stage video,.mr-stage canvas{width:100%;height:100%;object-fit:contain;display:block}
+.mr-cap{position:absolute;inset-block-start:.5rem;inset-inline-start:.5rem;background:rgba(16,38,43,.8);color:#fff;border-radius:99px;padding:.15rem .7rem;font-size:.85rem;font-weight:700}
+.mr-pg{position:absolute;inset-block-end:.6rem;inset-inline:0;margin:auto;width:max-content;max-width:96%;display:flex;gap:.4rem;align-items:center;background:rgba(16,38,43,.88);color:#fff;border-radius:99px;padding:.3rem .5rem;direction:ltr}.mr-pg span{min-width:4.2rem;text-align:center;font-variant-numeric:tabular-nums}
+.mr-grid{flex:1 1 0;min-height:0;overflow:auto;display:grid;gap:.6rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));align-content:center}.mr-share .mr-grid{flex:0 0 auto;display:flex;overflow-x:auto}.mr-share .mr-tile{flex:0 0 9.5rem}
+.mr-tile{position:relative;aspect-ratio:4/3;max-height:70vh;background:#1b3a41;border-radius:12px;overflow:hidden;border:3px solid transparent;display:grid;place-items:center;color:#fff}.mr-tile.talk{border-color:#3ecf73}.mr-tile.hand{border-color:var(--sun)}
+.mr-tile video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.mr-tile.self video{transform:scaleX(-1)}.mr-av{width:4.2rem;height:4.2rem;border-radius:50%;background:var(--lagoon);display:grid;place-items:center;font-size:1.5rem;font-weight:700}.mr-share .mr-av{width:2.8rem;height:2.8rem;font-size:1rem}
+.mr-nm{position:absolute;inset-inline:.35rem;inset-block-end:.35rem;display:flex;gap:.3rem;align-items:center;background:rgba(16,38,43,.78);border-radius:8px;padding:.1rem .5rem;font-size:.85rem;max-width:max-content}.mr-nm b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.mr-hd{position:absolute;inset-block-start:.4rem;inset-inline-end:.4rem;font-size:1.3rem}.mr-net{position:absolute;inset-block-start:.4rem;inset-inline-start:.4rem;font-size:.72rem;background:rgba(16,38,43,.78);border-radius:99px;padding:.1rem .5rem}
+#ftroom.mr .ft-chat{position:static;width:21rem;flex:none;box-shadow:none;padding:.8rem}#ftroom.mr .ft-bot{justify-content:center}#ftroom.mr .ft-bot .btn{display:inline-flex;align-items:center;justify-content:center;gap:.4rem}#ftroom.mr .ft-bot .btn[aria-pressed=false].mr-dev{background:#7d2b22}
+.mr-ppl{list-style:none;margin:0;padding:0;overflow:auto;flex:1}.mr-ppl li{border-bottom:1px solid var(--line);padding:.5rem 0;display:flex;flex-wrap:wrap;gap:.3rem .5rem;align-items:center}.mr-ppl li>span:first-child{flex:1 1 9rem;min-width:0;overflow-wrap:anywhere}
+.mr-menu{position:absolute;z-index:6;inset-block-end:.6rem;inset-inline:0;margin:auto;width:min(24rem,94%);background:#fff;border-radius:var(--r);padding:1rem;box-shadow:0 8px 32px rgba(7,59,69,.5);display:grid;gap:.6rem}.mr-menu .btn,.mr-menu label.btn{justify-content:flex-start;text-align:start;display:flex;gap:.5rem;align-items:center;cursor:pointer}
+@media(max-width:820px){#ftroom.mr .ft-chat{position:absolute;width:100%}.mr-grid{grid-template-columns:repeat(2,minmax(0,1fr));align-content:start}.mr-share .mr-tile{flex-basis:7rem}#ftroom.mr .ft-bot .btn{flex:1 1 auto}#ftroom.mr .ft-bot .lb{display:block;font-size:.72rem}}
 @media(max-width:820px){.ft-body{display:block;overflow:auto}.ft-left{overflow:visible}.ft-side{width:auto;border:0;border-top:1px solid var(--line)}.ft-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,10.5rem),1fr));gap:.5rem}.ft-self{width:5.4rem}.ft-bot{justify-content:space-between}.ft-bot .btn{flex:1 1 auto;padding-inline:.5rem}.ft-clock b{font-size:1.35rem}.ft-inv .ft-tools{width:100%}.ft-inv .ft-tools .btn{flex:1 1 auto;padding-inline:.5rem}}
 </style>
 </head>
@@ -629,6 +642,7 @@ const IC = {
   batches: '<path d="m12 2 10 5-10 5L2 7z"/><path d="m2 12 10 5 10-5"/><path d="m2 17 10 5 10-5"/>',
   classroom: '<path d="M3 4h18"/><path d="M5 4v10h14V4"/><path d="M12 14v4"/><path d="M8 20h8"/>',
   final_test: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6M12 2v3"/>',   // v0.8.85
+  meeting_room: '<circle cx="8" cy="8" r="3"/><circle cx="16" cy="8" r="3"/><path d="M2 20v-1a5 5 0 0 1 5-5h2a5 5 0 0 1 3 1 5 5 0 0 1 3-1h2a5 5 0 0 1 5 5v1"/>',   // v0.8.87
   tutorials: '<circle cx="12" cy="12" r="10"/><path d="m10 8 6 4-6 4z"/>',
   people: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
   student_information: '<path d="m22 10-10-5L2 10l10 5z"/><path d="M6 12v5c3 2 9 2 12 0v-5"/>',
@@ -663,7 +677,7 @@ const IC = {
 };
 const icon = k => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${IC[k] || IC.dot}</svg>`;
 // The admin menu has 14 entries, so it is grouped. Tabs and their order still come from the server (ROLE_TABS).
-const NAV_GROUP = {dashboard: "nav_overview", office: "nav_overview", posts: "nav_overview", admissions: "nav_overview", interest: "nav_overview", courses: "nav_teaching", batches: "nav_teaching", timetable: "nav_teaching", classroom: "nav_teaching", final_test: "nav_teaching", tutorials: "nav_teaching", staff_room: "nav_teaching",
+const NAV_GROUP = {dashboard: "nav_overview", office: "nav_overview", posts: "nav_overview", meeting_room: "nav_overview", admissions: "nav_overview", interest: "nav_overview", courses: "nav_teaching", batches: "nav_teaching", timetable: "nav_teaching", classroom: "nav_teaching", final_test: "nav_teaching", tutorials: "nav_teaching", staff_room: "nav_teaching",
   people: "nav_people", student_information: "nav_people", teacher_information: "nav_people", enrollments: "nav_people", online: "nav_people", fees: "nav_money", finance: "nav_money", settings: "nav_system", audit: "nav_system"};
 const BAR_SLOTS = 4;   // tabs shown in the phone's bottom bar; the rest sit behind "More"
 // Session 9: which tabs a role wants in the phone bar. Only the bar changes; the computer sidebar and the More sheet keep the server order.
@@ -1106,5 +1120,6 @@ window.addEventListener("DOMContentLoaded", () => loadText().then(() => api("/pu
 <script src="interest.js"></script>
 <script src="office.js"></script>
 <script src="finaltest.js"></script>
+<script src="meeting.js"></script>
 </body>
 </html>

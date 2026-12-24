@@ -1490,6 +1490,7 @@ def create_app(config=None):
     import staffroom; staffroom.register(app, ns)
     import office; office.register(app, ns)   # v0.8.70: Office (admin chats, tasks with superadmin approval, office documents)   # v0.8.58: Teachers' room (chat and teachers' guide)
     import finaltest; finaltest.register(app, ns, lambda: app.config["NOW"]() if app.config.get("NOW") else dt.datetime.now(MVT), setting)   # v0.8.85: final tests with an invigilator
+    import meetings; meetings.register(app, ns, lambda: app.config["NOW"]() if app.config.get("NOW") else dt.datetime.now(MVT), setting)   # v0.8.87: Meeting room
     import interest; interest.register(app, ns)   # v0.8.60: Interest list (people who want to join a batch)
     import posts; posts.register(app, ns)   # v0.8.63: Notice board (posts, announcements, videos, comments, seen by)
     import filecheck

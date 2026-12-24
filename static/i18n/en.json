@@ -1965,5 +1965,11 @@
   "Approve all {n} papers for the teacher": "Approve all {n} papers for the teacher",
   "Approve all {n} grades for the gradebook": "Approve all {n} grades for the gradebook",
   "Final test pages": "Final test pages",
-  "Link to an online test (optional)": "Link to an online test (optional)"
+  "Link to an online test (optional)": "Link to an online test (optional)",
+  "meeting_room": "Meeting room",
+  "Meetings": "Meetings",
+  "Meeting hosts": "Meeting hosts",
+  "Meeting attendance": "Meeting attendance",
+  "Meeting messages": "Meeting messages",
+  "Meeting connections": "Meeting connections"
 }
