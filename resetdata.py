@@ -46,7 +46,8 @@ LABELS = {"users": "Teacher and student accounts", "students": "Student profiles
           "class_docs": "Course outlines and rules",   # v0.8.84
           "removal_requests": "Deletion and void requests",
           "final_tests": "Final tests", "final_test_invigilators": "Final test invigilators", "final_test_students": "Final test access",
-          "final_test_events": "Final test log", "final_test_messages": "Final test messages", "final_test_files": "Final test pages", "final_test_signals": "Final test camera connections"}   # v0.8.77
+          "final_test_events": "Final test log", "final_test_messages": "Final test messages", "final_test_files": "Final test pages", "final_test_signals": "Final test camera connections",
+          "meetings": "Meetings", "meeting_hosts": "Meeting hosts", "meeting_people": "Meeting attendance", "meeting_messages": "Meeting messages", "meeting_signals": "Meeting connections"}   # v0.8.87   # v0.8.77
 
 
 def table_refs(script):

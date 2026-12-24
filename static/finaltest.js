@@ -128,10 +128,10 @@ DO.ftEnter = async d => { await FT.check(+d.id, d.title, d.up === "1" ? "off" : 
 // ---------- v0.8.86: the question paper on screen, and the students' work after the test ----------
 // Shows a PDF (every page) or a picture inside `el`. Phones often cannot show a PDF in a page, so the portal draws it itself (static/vendor, pdf.js, loaded only here).
 let ftPdf = null;
+const ftLib = () => ftPdf = ftPdf || import("/vendor/pdf.min.js").then(m => { m.GlobalWorkerOptions.workerSrc = "/vendor/pdf.worker.min.js"; return m; }).catch(() => { ftPdf = null; throw new Error(t("The paper could not be opened. Check your connection and try again.")); });   // also used by meeting.js
 async function ftDraw(el, blob) {
   if (/^image\//.test(blob.type)) { const i = new Image(); i.alt = ""; i.src = URL.createObjectURL(blob); await i.decode().catch(() => {}); if (!i.naturalWidth) throw new Error(t("This picture cannot be shown.")); el.appendChild(i); return; }
-  ftPdf = ftPdf || import("/vendor/pdf.min.js").then(m => { m.GlobalWorkerOptions.workerSrc = "/vendor/pdf.worker.min.js"; return m; }).catch(() => { ftPdf = null; throw new Error(t("The paper could not be opened. Check your connection and try again.")); });
-  const lib = await ftPdf, task = lib.getDocument({data: await blob.arrayBuffer(), isEvalSupported: false}), doc = await task.promise;
+  const lib = await ftLib(), task = lib.getDocument({data: await blob.arrayBuffer(), isEvalSupported: false}), doc = await task.promise;
   const want = Math.min(1800, Math.max(900, (el.clientWidth || 800) * Math.min(2, window.devicePixelRatio || 1) * 1.4));
   for (let n = 1; n <= doc.numPages; n++) {
     if (!el.isConnected) break;

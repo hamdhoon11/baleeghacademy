@@ -643,3 +643,6 @@
 
 ## Done: v0.8.86 (see CHANGES-v0.8.86.md)
 - finalpapers.py: final test question paper, reading time, hand-in of scans, invigilator -> admin -> teacher -> admin -> gradebook. static/vendor = pdf.js. Tests: test_v0886.py, e2e_v0886.py.
+
+## Done: v0.8.87 (see CHANGES-v0.8.87.md)
+- meetings.py + static/meeting.js: Meeting room (tab meeting_room for every role, area hold_meetings). Direct WebRTC up to 8 people, LiveKit when LIVEKIT_URL/LIVEKIT_API_KEY/LIVEKIT_API_SECRET are set. Tests: test_v0887.py, e2e_v0887.py. Not tested against a real LiveKit server.

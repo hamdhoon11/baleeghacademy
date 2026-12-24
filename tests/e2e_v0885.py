@@ -67,7 +67,7 @@ try:
         S.reload(); S.wait_for_selector("text=You have access. The test area opens at"); check(True, "With access, before the time: it says when the area opens")
         move(tid, 1.2)
         # ---- invigilator ----
-        I = PG = person("inv@v.test", "Password123", 1280); check(I.locator("nav a.tab[data-v]").count() == 1, "The invigilator sees one tab only")
+        I = PG = person("inv@v.test", "Password123", 1280); check(I.locator("nav a.tab[data-v]").count() == 2, "The invigilator sees two tabs only: Final test and (v0.8.87) Meeting room")
         I.click("[data-do=ftWatch]"); I.wait_for_selector(".ft-nobody:visible"); check(I.locator(".ft-rest .cl").count() == 3, "The room lists who is not here yet")
         # ---- students enter ----
         def enter(P):
