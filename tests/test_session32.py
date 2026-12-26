@@ -66,6 +66,7 @@ OPEN = {
  ("POST", "/api/final-tests/<int:tid>/files"): AIS, ("GET", "/api/final-tests/<int:tid>/files/<int:fid>"): FT4, ("DELETE", "/api/final-tests/<int:tid>/files/<int:fid>"): AIS,
  ("GET", "/api/final-tests/<int:tid>/papers"): ("admin", "teacher", "invigilator"), ("POST", "/api/final-tests/<int:tid>/papers/move"): ("admin", "teacher", "invigilator"),
  ("POST", "/api/final-tests/<int:tid>/papers/<int:sid>/grade"): AT,
+ ("GET", "/api/results/<int:bid>"): AT,   # v0.8.89 (own batches only, tests/test_v0889.py)
  # v0.8.87: Meeting room. Everyone sees the meetings meant for them; setting up needs "hold_meetings"; host steps are checked inside (tests/test_v0887.py).
  ("GET", "/api/meetings"): FT4, ("GET", "/api/meetings/options"): AT, ("POST", "/api/meetings"): AT, ("GET", "/api/meetings/<int:mid>"): FT4, ("PATCH", "/api/meetings/<int:mid>"): AT, ("DELETE", "/api/meetings/<int:mid>"): AT,
  ("POST", "/api/meetings/<int:mid>/enter"): FT4, ("POST", "/api/meetings/<int:mid>/beat"): FT4, ("POST", "/api/meetings/<int:mid>/leave"): FT4, ("POST", "/api/meetings/<int:mid>/signal"): FT4,
@@ -82,7 +83,7 @@ NO_AREA = {("GET", "/api/admin/dashboard"), ("GET", "/api/dashboard"), ("GET", "
            ("POST", "/api/removals/<int:rid>/cancel"), ("GET", "/api/removals/trail"), ("GET", "/api/removals/trail.pdf"),
            ("GET", "/api/admin/presence/summary"), ("GET", "/api/admin/accounts/<int:uid>/history"), ("POST", "/api/admin/accounts/bulk"),
            ("POST", "/api/admin/accounts/signout-all")}
-AREA = [("/api/final-tests", "final_test"), ("/api/applications", "admissions"), ("/api/announcements", "classroom"), ("/api/class-docs", "classroom"), ("/api/audit", "audit"), ("/api/discounts", "fees"), ("/api/families", "fees"), ("/api/fees", "fees"),
+AREA = [("/api/results", "classroom"), ("/api/final-tests", "final_test"), ("/api/applications", "admissions"), ("/api/announcements", "classroom"), ("/api/class-docs", "classroom"), ("/api/audit", "audit"), ("/api/discounts", "fees"), ("/api/families", "fees"), ("/api/fees", "fees"),
         ("/api/invoices", "fees"), ("/api/payments", "fees"), ("/api/slips", "fees"), ("/api/revenue-types", "fees"), ("/api/students", "fees"), ("/api/earnings", "finance"), ("/api/expense", "finance"), ("/api/finance", "finance"), ("/api/recurring-expenses", "finance"),
         ("/api/enrollments/<int:eid>/void-open-invoices", "fees"), ("/api/enrollment", "enrollments"), ("/api/import/enrolments", "enrollments"), ("/api/import/courses", "courses"), ("/api/import/batches", "batches"), ("/api/import/expenses", "finance"), ("/api/import/revenue", "fees"), ("/api/import", "people"),
         ("/api/settings", "settings"), ("/api/admin/storage", "settings"), ("/api/admin/reset-data", "settings"), ("/api/password-help", "people"), ("/api/notifications", "settings"), ("/api/student-information", "student_information"), ("/api/teacher-information", "teacher_information"),
@@ -170,7 +171,7 @@ class S32(unittest.TestCase):
         i = cls.ids
         W["c"].post("/api/auth/forgot", json={"login": "nobody-in-particular"})   # v0.8.35: a password help request, so its routes have an id to try
         # v0.8.78: Office -> Updates is opened by version number (any version shipped with the portal)
-        PARAM.update({"password-help": 1, "updates": "0.8.33", "applications": i["application"], "assignments": i["assignment"], "batches": W["b1"], "courses": W["course"], "discounts": i["discount"], "enrollments": i["enrollment"],
+        PARAM.update({"password-help": 1, "updates": "0.8.33", "applications": i["application"], "assignments": i["assignment"], "results": W["b1"], "batches": W["b1"], "courses": W["course"], "discounts": i["discount"], "enrollments": i["enrollment"],
             "expense-categories": i["exp_cat"], "expenses": i["expense"], "families": i["family"], "invoices": i["invoice"], "materials": i["material"], "notifications": 1, "payments": i["payment"],
             "recordings": i["recording"], "slips": i["slip"], "student-information": W["s1"][0], "submissions": i["submission"], "substitutions": 1, "teacher-information": W["t1"][0],
             "tutorial-submissions": i["tut_sub"], "tutorials": i["tutorial"], "users": W["s1"][0], "student-history": W["s1"][0], "members": W["s1"][0], "students": W["s1"][0], "recurring-expenses": 1, "revenue-types": 1, "accounts": W["s1"][0],

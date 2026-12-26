@@ -52,7 +52,7 @@ All need `Authorization: Bearer <token>`. "Own batch" = teacher assigned to it (
 | POST | /batches/:id/attendance | admin, own teacher | `{date, topic?, records:[{student_id, status: present/late/absent/excused, note?}]}`; not for future dates; re-posting updates |
 | GET | /batches/:id/attendance/summary | admin, own teacher | Per-student counts, percentage and low flag, plus the threshold |
 | GET | /my/attendance | student | Own percentage and recent marks per course |
-| POST | /batches/:id/assignments | admin, own teacher | `{title, description?, kind: assignment or test, due_date?, max_points?}` |
+| POST | /batches/:id/assignments | admin, own teacher | `{title, description?, kind: assignment, classwork, test or final_test, due_date?, max_points?}` |
 | PATCH, DELETE | /assignments/:id | admin, own teacher | Edit (title, description, due_date, max_points) or delete with its submissions |
 | GET | /assignments | any | Student: own batches with own submission and grade only. Teacher/admin: counts. Optional `?batch_id=` |
 | POST | /assignments/:id/submit | student (active in batch) | Multipart `text` and/or `file`; replaces earlier work until graded; 409 once graded |
@@ -513,3 +513,12 @@ Admins need the area `office`; every teacher may call the Office routes but only
 | POST | /push/test | everyone | a test pop-up to my devices (409 when none) |
 
 Notification links: `office:c<conversation id>`, `office:t<task id>`. A pop-up opens `/?n=<link>#<tab>`.
+
+## v0.8.89 results per course (results.py)
+| Method | Route | Who | What |
+|---|---|---|---|
+| GET, PUT | `/api/courses/<id>/results-setup` | admin, courses | `{parts: {classwork, tutorials, assignments, class_test, final_test}, pass_mark}`; parts add up to 100, `{}` removes the setup |
+| GET | `/api/results/<batch>` | admin, own teacher, classroom | each student's marks per part, so far, what is missing, final result |
+| POST | `/api/results/<batch>/publish`, `/withdraw` | admin, classroom | keeps a copy of the final results / deletes it |
+
+`GET /api/my/grades` and the `progress` of `GET /api/student-information/<id>` have `result` (null without a setup). `PATCH /api/assignments/<id>` takes `kind`.

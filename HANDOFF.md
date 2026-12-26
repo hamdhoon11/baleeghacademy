@@ -646,3 +646,6 @@
 
 ## Done: v0.8.87 (see CHANGES-v0.8.87.md)
 - meetings.py + static/meeting.js: Meeting room (tab meeting_room for every role, area hold_meetings). Direct WebRTC up to 8 people, LiveKit when LIVEKIT_URL/LIVEKIT_API_KEY/LIVEKIT_API_SECRET are set. Tests: test_v0887.py, e2e_v0887.py. Not tested against a real LiveKit server.
+
+## Done: v0.8.89 (see CHANGES-v0.8.89.md)
+- results.py: results per course (course_result_parts, courses.pass_mark, assignments.result_part, final_results). Setup in Courses -> Edit; results in Classroom -> Gradebook and Progress. Tests: test_v0889.py, e2e_v0889.py.

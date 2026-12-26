@@ -800,6 +800,7 @@ def create_app(config=None):
         c = one("SELECT name FROM courses WHERE id=?", (cid,))
         if not c: return err("Course not found", 404)
         try:
+            db().execute("DELETE FROM course_result_parts WHERE course_id=?", (cid,))   # v0.8.89: its setup goes with it
             db().execute("DELETE FROM courses WHERE id=?", (cid,))
             audit("delete_course", "course", cid, c["name"], course_id=cid); db().commit()
         except dbx.IntegrityError:

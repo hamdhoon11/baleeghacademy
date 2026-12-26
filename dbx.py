@@ -351,6 +351,8 @@ def init_schema(conn, base):
     if "booked_month" not in conn.columns("teacher_earnings"): conn.execute("ALTER TABLE teacher_earnings ADD COLUMN booked_month TEXT")
     if "teacher_id" not in conn.columns("expenses"): conn.execute("ALTER TABLE expenses ADD COLUMN teacher_id INTEGER REFERENCES users(id)")
     if "expense_id" not in conn.columns("teacher_payments"): conn.execute("ALTER TABLE teacher_payments ADD COLUMN expense_id INTEGER")
+    if "result_part" not in conn.columns("assignments"): conn.execute("ALTER TABLE assignments ADD COLUMN result_part TEXT")   # v0.8.89: results per course
+    if "pass_mark" not in conn.columns("courses"): conn.execute("ALTER TABLE courses ADD COLUMN pass_mark INTEGER NOT NULL DEFAULT 50")
     if "end_time" not in conn.columns("batches"): conn.execute("ALTER TABLE batches ADD COLUMN end_time TEXT")   # v0.8.58: class end time (NULL = course minutes)
     bcols = conn.columns("batches")   # v0.8.82: last class date, test date and time, closed for applications
     for col, decl in (("last_class_date", "TEXT"), ("test_date", "TEXT"), ("test_time", "TEXT"), ("apply_closed", "INTEGER NOT NULL DEFAULT 0")):

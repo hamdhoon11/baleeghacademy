@@ -170,7 +170,7 @@ def register(app, c, now):
         if days:
             for r in rows("SELECT a.id,a.title,a.due_date,e.student_id FROM assignments a JOIN enrollments e ON e.batch_id=a.batch_id AND e.status='active' "
                           "JOIN users u ON u.id=e.student_id AND u.is_active=1 WHERE a.due_date IS NOT NULL AND SUBSTR(a.due_date,1,10)>=? AND SUBSTR(a.due_date,1,10)<=? "
-                          "AND NOT EXISTS (SELECT 1 FROM submissions s WHERE s.assignment_id=a.id AND s.student_id=e.student_id AND s.submitted_at IS NOT NULL)",
+                          "AND NOT EXISTS (SELECT 1 FROM submissions s WHERE s.assignment_id=a.id AND s.student_id=e.student_id AND (s.submitted_at IS NOT NULL OR s.grade IS NOT NULL))",
                           (t.isoformat(), (t + dt.timedelta(days=days)).isoformat())):
                 out["assignment_due"] += push([r["student_id"]], "assignment_due", "Assignment due soon", f"{r['title']} is due on {r['due_date'][:10]}.", f"assignments:{r['id']}", f"assign:{r['id']}")
         # 4. one daily line for admins who handle fees

@@ -201,15 +201,27 @@ DO.submitA = async d => {
   flash(t("saved"), true);
 };
 
+// ---------- results per course (v0.8.89): the parts of the final mark, as the course is set up. Used by Progress and Student information ----------
+const resStat = c => { const r = c.result;
+  if (!r) return `<div class="stat"><b>${pct(c.avg_pct)}</b>${t("avg_pct")}</div>`;
+  if (r.final) return `<div class="stat"><b>${r.final.total} / 100</b>${t("Final result")} ${tag(t(r.final.passed ? "Pass mark reached" : "Below the pass mark"), r.final.passed ? "ok" : "bad")}</div>`;
+  return `<div class="stat"><b>${r.out_of ? `${r.earned} / ${r.out_of}` : "–"}</b>${t("Marks so far")}</div>`; };
+const resItem = i => `<li><span dir="auto">${esc(i.title)}</span>: ${i.grade != null ? `<b>${i.grade} / ${i.max_points}</b>` : tag(t(i.status), i.status === "submitted" ? "" : "warn")}${i.feedback ? `<br><span class="hint" dir="auto">${esc(i.feedback)}</span>` : ""}</li>`;
+const resPanel = r => { const f = r.final, live = Object.fromEntries(r.parts.map(p => [p.part, p])), ps = f ? f.parts : r.parts;
+  return `<div class="res">${ps.map(p => { const items = (live[p.part] || {}).items || [];
+      return `<div class="cl"><div><b>${t("rp_" + p.part)}</b>${items.length ? `<ul class="resl">${items.map(resItem).join("")}</ul>` : `<br><span class="hint">${t("No marks yet")}</span>`}</div><b class="resm">${p.marks == null ? "–" : p.marks} / ${p.weight}</b></div>`; }).join("")}</div>
+    <p class="hint">${esc(t(f ? "res_final_hint" : "res_sofar_hint").replace("{p}", f ? f.pass_mark : r.pass_mark))}</p>
+    ${r.other.length ? `<h3>${t("Other marks (not part of the final mark)")}</h3><ul class="resl">${r.other.map(resItem).join("")}</ul>` : ""}`; };
+
 // ---------- student: progress (attendance + grades) ----------
 views.progress = async () => {
   const [gr, at] = await Promise.all([api("/my/grades"), api("/my/attendance")]);
   const A = Object.fromEntries(at.map(x => [x.batch_id, x]));
   return `<h1>${t("progress")}</h1>` + (gr.map(c => {
     const a = A[c.batch_id] || {recent: []};
-    return `<div class="panel"><h2>${esc(c.course_name)} · ${esc(c.batch_code)}</h2><div class="stats"><div class="stat"><b>${pct(a.pct)}</b>${t("attendance_pct")} ${a.low ? tag(t("low_attendance"), "bad") : ""}</div><div class="stat"><b>${pct(c.avg_pct)}</b>${t("avg_pct")}</div></div>
+    return `<div class="panel"><h2>${esc(c.course_name)} · ${esc(c.batch_code)}</h2><div class="stats"><div class="stat"><b>${pct(a.pct)}</b>${t("attendance_pct")} ${a.low ? tag(t("low_attendance"), "bad") : ""}</div>${resStat(c)}</div>
       <p>${a.recent.map(r => tag(r.date.slice(5) + " " + t(r.status), r.status === "absent" ? "bad" : r.status === "present" ? "ok" : "")).join(" ") || t("empty")}</p>
-      ${c.items.length ? `<table><thead><tr><th>${t("title")}</th><th>${t("kind")}</th><th>${t("due_date")}</th><th>${t("status")}</th><th>${t("grade")}</th><th>${t("teacher_comment")}</th></tr></thead><tbody>${c.items.map(i => `<tr><td>${esc(i.title)}</td><td>${t(i.kind)}</td><td>${esc(i.due_date || "–")}</td><td>${tag(t(i.status === "graded" ? "graded" : i.status === "submitted" ? "submitted" : "pending"), i.status === "graded" ? "ok" : i.status === "submitted" ? "" : "warn")}</td><td>${i.grade != null ? i.grade + "/" + i.max_points : "–"}</td><td>${i.feedback ? esc(i.feedback) : "–"}</td></tr>`).join("")}</tbody></table>` : `<p>${t("empty")}</p>`}</div>`;
+      ${c.result ? resPanel(c.result) : c.items.length ? `<table><thead><tr><th>${t("title")}</th><th>${t("kind")}</th><th>${t("due_date")}</th><th>${t("status")}</th><th>${t("grade")}</th><th>${t("teacher_comment")}</th></tr></thead><tbody>${c.items.map(i => `<tr><td>${esc(i.title)}</td><td>${t("ty_" + i.type)}</td><td>${esc(i.due_date || "–")}</td><td>${tag(t(i.status === "graded" ? "graded" : i.status === "submitted" ? "submitted" : "pending"), i.status === "graded" ? "ok" : i.status === "submitted" ? "" : "warn")}</td><td>${i.grade != null ? i.grade + "/" + i.max_points : "–"}</td><td>${i.feedback ? esc(i.feedback) : "–"}</td></tr>`).join("")}</tbody></table>` : `<p>${t("empty")}</p>`}</div>`;
   }).join("") || `<p>${t("empty")}</p>`);
 };
 
@@ -281,6 +293,9 @@ DO.saveAtt = async () => {
 };
 DO.attAllPresent = () => { document.querySelectorAll('#attp .seg input[value="present"]').forEach(i => { i.checked = true; }); S.attDirty = true; announce(t("att_all_present_done")); return false; };
 
+// v0.8.89: the type decides the part of the final mark it counts in
+const TYPES = () => ["assignment", "classwork", "test", "final_test"].map(k => [k, t("ty_" + k)]);
+DO.saveType = async d => { await api("/assignments/" + d.id, "PATCH", {kind: val("akx")}); flash(t("saved"), true); };
 CT.assignments = async b => {
   const list = await api(`/assignments?batch_id=${b.id}`);
   const sel = list.find(x => x.id === S.aid);
@@ -293,12 +308,12 @@ CT.assignments = async b => {
       await apiForm(`/batches/${b.id}/assignments`, fd);
     });
   });
-  let html = `<div class="panel"><h2>${t("create_assignment")}</h2>${form("fa", field("at", "title") + field("ak", "kind", "", [["assignment", t("assignment")], ["test", t("test")]]) + field("ad", "due_date", "date") + field("am", "max_points", "number") + `<label class="full">${t("description")}<textarea id="adesc" rows="4"></textarea></label><label class="full">${t("assignment_file")}<input type="file" id="aatt" accept=".pdf,.jpg,.jpeg,.png,.docx,.pptx,.xlsx,.mp3,.m4a,.mp4"></label><p class="full m0 hint">${t("assignment_hint")}</p>`, "create_assignment")}</div>`;
-  html += `<div class="panel"><table><thead><tr><th>${t("title")}</th><th>${t("kind")}</th><th>${t("due_date")}</th><th>${t("submitted")}</th><th>${t("graded")}</th><th></th></tr></thead><tbody>${list.map(a => `<tr><td>${esc(a.title)}${a.has_attachment ? " " + tag(t("file")) : ""}</td><td>${t(a.kind)}</td><td>${esc(a.due_date || "–")}</td><td>${a.submitted_count}/${a.student_count}</td><td>${a.graded_count}/${a.student_count}</td><td><button class="btn sm" data-do="selA" data-id="${a.id}">${t("submissions")}</button> <button class="btn sm alt" data-do="delA" data-id="${a.id}">${t("delete")}</button></td></tr>`).join("")}</tbody></table>${list.length ? "" : `<p>${t("empty")}</p>`}</div>`;
+  let html = `<div class="panel"><h2>${t("create_assignment")}</h2>${form("fa", field("at", "title") + field("ak", "kind", "", TYPES()) + field("ad", "due_date", "date") + field("am", "max_points", "number") + `<label class="full">${t("description")}<textarea id="adesc" rows="4"></textarea></label><label class="full">${t("assignment_file")}<input type="file" id="aatt" accept=".pdf,.jpg,.jpeg,.png,.docx,.pptx,.xlsx,.mp3,.m4a,.mp4"></label><p class="full m0 hint">${t("assignment_hint")}</p>`, "create_assignment")}</div>`;
+  html += `<div class="panel"><table><thead><tr><th>${t("title")}</th><th>${t("kind")}</th><th>${t("due_date")}</th><th>${t("submitted")}</th><th>${t("graded")}</th><th></th></tr></thead><tbody>${list.map(a => `<tr><td>${esc(a.title)}${a.has_attachment ? " " + tag(t("file")) : ""}</td><td>${t("ty_" + a.type)}</td><td>${esc(a.due_date || "–")}</td><td>${a.submitted_count}/${a.student_count}</td><td>${a.graded_count}/${a.student_count}</td><td><button class="btn sm" data-do="selA" data-id="${a.id}">${t("submissions")}</button> <button class="btn sm alt" data-do="delA" data-id="${a.id}">${t("delete")}</button></td></tr>`).join("")}</tbody></table>${list.length ? "" : `<p>${t("empty")}</p>`}</div>`;
   if (sel) {
     const s = await api(`/assignments/${sel.id}/submissions`);
     const editable = s.students.some(r => !(r.grade != null && !s.can_edit_grades));
-    html += `<div class="panel" data-detail id="gradep" data-can-edit="${s.can_edit_grades ? 1 : 0}"><h2>${esc(s.assignment.title)} · ${s.assignment.max_points} pts</h2>${editable ? `<p><button type="button" class="btn alt" data-do="saveGAll" data-aid="${sel.id}">${t("Save all")}</button> <span class="hint">${t("save_all_hint")}</span></p>` : ""}${s.students.map(r => `<div class="sub" data-sid="${r.student_id}" data-name="${esc(r.full_name)}"><div><b>${esc(r.full_name)}</b> ${r.submitted ? tag(t("submitted") + (r.is_late ? " · " + t("late_tag") : ""), r.is_late ? "warn" : "ok") : tag(t("not_submitted"), "warn")}</div>${r.text_answer ? `<p class="pre">${esc(r.text_answer)}</p>` : ""}${r.has_file ? `<button class="btn sm" data-do="dlSub" data-id="${r.submission_id}" data-name="${esc(r.file_name || "file")}">${esc(r.file_name || t("download"))}</button>` : ""}
+    html += `<div class="panel" data-detail id="gradep" data-can-edit="${s.can_edit_grades ? 1 : 0}"><h2>${esc(s.assignment.title)} · ${s.assignment.max_points} pts</h2>${s.assignment.from_final_test ? "" : `<div class="rowflex row"><label>${t("kind")}<select id="akx">${TYPES().map(([k, l]) => `<option value="${k}" ${k === s.assignment.type ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label><button type="button" class="btn sm alt" data-do="saveType" data-id="${sel.id}">${t("Change type")}</button></div>`}${editable ? `<p><button type="button" class="btn alt" data-do="saveGAll" data-aid="${sel.id}">${t("Save all")}</button> <span class="hint">${t("save_all_hint")}</span></p>` : ""}${s.students.map(r => `<div class="sub" data-sid="${r.student_id}" data-name="${esc(r.full_name)}"><div><b>${esc(r.full_name)}</b> ${r.submitted ? tag(t("submitted") + (r.is_late ? " · " + t("late_tag") : ""), r.is_late ? "warn" : "ok") : tag(t("not_submitted"), "warn")}</div>${r.text_answer ? `<p class="pre">${esc(r.text_answer)}</p>` : ""}${r.has_file ? `<button class="btn sm" data-do="dlSub" data-id="${r.submission_id}" data-name="${esc(r.file_name || "file")}">${esc(r.file_name || t("download"))}</button>` : ""}
       <div class="row" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-top:.4rem">${(() => { const lock = r.grade != null && !s.can_edit_grades ? "disabled" : ""; return `<label style="flex:0 0 110px">${t("grade")} /${s.assignment.max_points}<input type="number" step="0.5" min="0" max="${s.assignment.max_points}" id="g_${r.student_id}" value="${r.grade ?? ""}" data-orig="${esc(r.grade ?? "")}" ${lock}></label><label>${t("feedback")}<input id="f_${r.student_id}" value="${esc(r.feedback || "")}" data-orig="${esc(r.feedback || "")}" ${lock}></label>` + (lock ? `<span class="hint">${t("grade_locked_teacher")}</span>` : `<button class="btn sm" data-do="saveG" data-sid="${r.student_id}" data-aid="${sel.id}">${t("save_grade")}</button><span class="saved" id="gs_${r.student_id}" hidden>✓ ${t("saved")}</span>`); })()}</div></div>`).join("")}</div>`;
     html += impBox("grades", t("xl_imp_grades") + " · " + s.assignment.title, {query: "assignment_id=" + sel.id});   // v0.8.38: the template is this class list
   }
@@ -335,13 +350,36 @@ DO.saveGAll = async d => {
 
 DO.xlAtt = async d => { const m = val("xl_am") || mvToday().slice(0, 7), x = d.x || "xlsx"; await fetchFile(`/batches/${d.b}/attendance.${x}?month=${m}`, {name: `attendance-${d.c}-${m}.${x}`}); return false; };   // v0.8.48: .pdf too
 CT.gradebook = async b => {
-  const g = await api(`/batches/${b.id}/gradebook`);
+  const [g, r] = await Promise.all([api(`/batches/${b.id}/gradebook`), api(`/results/${b.id}`)]);
   const mine = S.user.role === "teacher" ? (await api(`/my/given-grades?batch_id=${b.id}`)).grades : [];
   const given = mine.length ? `<div class="panel"><h2>${t("grades_i_gave")}</h2><table><thead><tr><th>${t("student")}</th><th>${t("title")}</th><th>${t("grade")}</th><th>${t("feedback")}</th></tr></thead><tbody>${mine.map(x => `<tr><td>${esc(x.full_name)}</td><td>${esc(x.title)}</td><td>${x.grade}/${x.max_points}</td><td>${esc(x.feedback || "–")}</td></tr>`).join("")}</tbody></table></div>` : "";
   const mo = mvToday().slice(0, 7);
   const xl = `<div class="panel"><h2>${t("xl_downloads")}</h2><div class="rowflex row"><button type="button" class="btn sm alt" data-do="xlGet" data-p="/batches/${b.id}/gradebook" data-n="gradebook-${esc(b.code)}" data-x="xlsx">${t("xl_gradebook")}</button><button type="button" class="btn sm alt" data-do="xlGet" data-p="/batches/${b.id}/gradebook" data-n="gradebook-${esc(b.code)}" data-x="pdf">${t("Gradebook PDF")}</button>
     <label>${t("fx_month")}<input id="xl_am" type="month" value="${mo}"></label><button type="button" class="btn sm alt" data-do="xlAtt" data-b="${b.id}" data-c="${esc(b.code)}">${t("xl_attendance")}</button><button type="button" class="btn sm alt" data-do="xlAtt" data-b="${b.id}" data-c="${esc(b.code)}" data-x="pdf">${t("Attendance PDF")}</button></div></div>`;
-  return given + xl + `<div class="panel"><h2>${t("gradebook")}</h2><table><thead><tr><th>${t("student")}</th><th>${t("graded_items")}</th><th>${t("avg_pct")}</th><th>${t("attendance_pct")}</th></tr></thead><tbody>${g.map(s => `<tr><td>${esc(s.full_name)}</td><td>${s.graded_items}</td><td>${pct(s.avg_pct)}</td><td>${pct(s.attendance_pct)} ${s.low_attendance ? tag(t("low_attendance"), "bad") : ""}</td></tr>`).join("")}</tbody></table>${g.length ? "" : `<p>${t("empty")}</p>`}</div>`;
+  return resBatch(b, r) + given + xl + `<div class="panel"><h2>${t("gradebook")}</h2><table><thead><tr><th>${t("student")}</th><th>${t("graded_items")}</th><th>${t("avg_pct")}</th><th>${t("attendance_pct")}</th></tr></thead><tbody>${g.map(s => `<tr><td>${esc(s.full_name)}</td><td>${s.graded_items}</td><td>${pct(s.avg_pct)}</td><td>${pct(s.attendance_pct)} ${s.low_attendance ? tag(t("low_attendance"), "bad") : ""}</td></tr>`).join("")}</tbody></table>${g.length ? "" : `<p>${t("empty")}</p>`}</div>`;
+};
+
+// v0.8.89: the final mark of each student, by the parts the course is set up with. An admin publishes; until then students see their marks so far
+const resWhy = s => s.not_ready.map(w => (w.why === "to_grade" ? t("res_to_grade").replace("{n}", w.n) : t("No mark yet")) + ": " + t("rp_" + w.part)).join("; ");
+function resBatch(b, r) {
+  const adm = S.user.role === "admin", ready = r.students.filter(s => s.if_published), pub = r.students.filter(s => s.final).length;
+  S.resInfo = {ready: ready.length, not: r.students.length - ready.length, zero: ready.reduce((n, s) => n + s.missing, 0), pub};
+  if (!r.parts.length) return `<div class="panel" id="resp"><h2>${t("Results")}</h2><p>${t(adm ? "res_none_admin" : "res_none_teacher")}</p></div>`;
+  const state = s => (s.final ? `<b>${s.final.total}</b> ${tag(t(s.final.passed ? "Pass mark reached" : "Below the pass mark"), s.final.passed ? "ok" : "bad")}${s.changed ? " " + tag(t("Marks changed since"), "warn") : ""}` : "")
+    + (s.not_ready.length ? `<div class="hint">${esc(resWhy(s))}</div>` : s.final ? "" : tag(t("Ready to publish"), "ok")) + (s.missing ? `<div class="hint">${esc(t("res_missing").replace("{n}", s.missing))}</div>` : "");
+  return `<div class="panel" id="resp"><h2>${t("Results")}</h2><p class="hint">${esc(t("res_batch_hint").replace("{p}", r.pass_mark))}</p>
+    ${r.students.length ? `<table><thead><tr><th>${t("student")}</th>${r.parts.map(p => `<th>${t("rp_" + p.part)} /${p.weight}</th>`).join("")}<th>${t("Marks so far")}</th><th>${t("attendance_pct")}</th><th>${t("Final result")}</th></tr></thead><tbody>${r.students.map(s => `<tr><td>${esc(s.full_name)}</td>${s.parts.map(p => `<td>${p.marks == null ? "–" : p.marks}</td>`).join("")}<td>${s.out_of ? `${s.earned} / ${s.out_of}` : "–"}</td><td>${pct(s.attendance_pct)}</td><td><div>${state(s)}</div></td></tr>`).join("")}</tbody></table>` : `<p>${t("empty")}</p>`}
+    ${adm ? `<p><button type="button" class="btn" data-do="resPub" data-b="${b.id}">${t(pub ? "Publish again" : "Publish final results")}</button>${pub ? ` <button type="button" class="btn alt" data-do="resBack" data-b="${b.id}">${t("Take results back")}</button>` : ""}</p>` : `<p class="hint">${t("An admin publishes the final results.")}</p>`}</div>`;
+}
+DO.resPub = async d => {
+  const i = S.resInfo;
+  if (i.ready && !await ui.confirm(t("Publish the final results to the students?"), {details: [t("res_c_ready").replace("{n}", i.ready), ...(i.not ? [t("res_c_not").replace("{n}", i.not)] : []), ...(i.zero ? [t("res_c_zero").replace("{n}", i.zero)] : [])]})) return false;
+  const r = await api(`/results/${d.b}/publish`, "POST", {});
+  flash(t("res_published").replace("{n}", r.published), true);
+};
+DO.resBack = async d => {
+  if (!await ui.confirm(t("Take back the final results of this batch?"), {danger: true, details: [t("Students then see only their marks so far. You can publish again later.")]})) return false;
+  await api(`/results/${d.b}/withdraw`, "POST", {}); flash(t("saved"), true);
 };
 
 // v0.8.84: admins upload and delete; teachers only read (the server checks it too)

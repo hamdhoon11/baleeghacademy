@@ -60,7 +60,8 @@ CREATE TABLE IF NOT EXISTS courses (
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   kind TEXT NOT NULL DEFAULT 'course' CHECK (kind IN ('course','tuition')),   -- Session 10
   code TEXT,                                                                   -- e.g. AL1, G8M; unique
-  is_active INTEGER NOT NULL DEFAULT 1
+  is_active INTEGER NOT NULL DEFAULT 1,
+  pass_mark INTEGER NOT NULL DEFAULT 50   -- v0.8.89: out of 100, used with course_result_parts
 );
 CREATE TABLE IF NOT EXISTS batches (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -200,7 +201,8 @@ CREATE TABLE IF NOT EXISTS assignments (
   attachment TEXT,        -- optional file from the teacher (worksheet, instructions); stored name
   attachment_name TEXT,   -- the name the teacher gave it, shown on download
   created_by INTEGER REFERENCES users(id),
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  result_part TEXT        -- v0.8.89: 'classwork' or 'final_test'; NULL = the usual part for its kind (results.py)
 );
 -- submissions doubles as the grade record: a row with grade but no submitted_at is a mark entered by the teacher.
 CREATE TABLE IF NOT EXISTS submissions (
@@ -1104,3 +1106,25 @@ CREATE TABLE IF NOT EXISTS meeting_signals (
   at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_meeting_signals ON meeting_signals(meeting_id, to_user);
+
+-- v0.8.89: results per course (results.py). Which parts make the final mark of a course, and the marks of each (they add up to 100). No rows = not set up.
+CREATE TABLE IF NOT EXISTS course_result_parts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  course_id INTEGER NOT NULL REFERENCES courses(id),
+  part TEXT NOT NULL CHECK (part IN ('classwork','tutorials','assignments','class_test','final_test')),
+  weight INTEGER NOT NULL CHECK (weight BETWEEN 1 AND 100),
+  UNIQUE (course_id, part)
+);
+-- The final result as it was published; later changes of marks or setup do not touch it until an admin publishes again.
+CREATE TABLE IF NOT EXISTS final_results (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  batch_id INTEGER NOT NULL REFERENCES batches(id),
+  student_id INTEGER NOT NULL REFERENCES users(id),
+  total REAL NOT NULL,
+  passed INTEGER NOT NULL,
+  pass_mark INTEGER NOT NULL,
+  parts TEXT NOT NULL,              -- JSON: [{part, weight, marks}]
+  published_at TEXT NOT NULL,
+  published_by INTEGER REFERENCES users(id),
+  UNIQUE (batch_id, student_id)
+);
