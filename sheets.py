@@ -20,6 +20,7 @@ the same checks and the same activity-log line as typing it in. A rejected row n
 import datetime as dt, re
 from flask import g, jsonify, request
 import excelio as X
+import results
 
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
@@ -132,13 +133,22 @@ def register(app, c, today):
         head = ["student_code", "student"] + [f"{a['title']} (/{a['max_points']})" for a in items] + ["average_%", "attendance_%"]
         table = [[codes.get(s["student_id"]) or "", s["full_name"]] + [marks.get((a["id"], s["student_id"]), "") for a in items] + [s["avg_pct"] if s["avg_pct"] is not None else "",
                                                                                                                                        s["attendance_pct"] if s["attendance_pct"] is not None else ""] for s in gb]
+        res = app.extensions["batch_results"](one("SELECT * FROM batches WHERE id=?", (bid,)))   # v0.8.89: the parts of the final mark, when the course has a setup
+        extra = [f"{results.NAMES[p['part']]} (/{p['weight']})" for p in res["parts"]] + ["Marks so far", "Final mark"] if res["parts"] else []
+        if extra:
+            by = {s["student_id"]: s for s in res["students"]}
+            cell = lambda v: "" if v is None else v
+            for s, line in zip(gb, table):
+                x = by[s["student_id"]]
+                line += [cell(p["marks"]) for p in x["parts"]] + [f"{x['earned']:g} / {x['out_of']}" if x["out_of"] else "", x["final"]["total"] if x["final"] else ""]
+            head += extra
         logged(f"export_gradebook_{ext}", f"batch {bid}: {len(table)} students, {len(items)} items")
         if ext == "pdf":
             name, teacher = batch_title(bid)
             short = [f"{a['title'][:18]} (/{a['max_points']})" for a in items]
             return app.extensions["pdf"]("Gradebook: " + name, [("stats", [("Students", len(table)), ("Assignments and tests", len(items))]),
-                                         ("table", ["Student", "ID"] + short + ["Average %", "Attendance %"], [[r[1], r[0]] + r[2:] for r in table],
-                                          {"widths": [3, 1.8] + [1.2] * len(items) + [1, 1.1]})],
+                                         ("table", ["Student", "ID"] + short + ["Average %", "Attendance %"] + extra, [[r[1], r[0]] + r[2:] for r in table],
+                                          {"widths": [3, 1.8] + [1.2] * len(items) + [1, 1.1] + [1.2] * len(extra)})],
                                          f"gradebook-{batch_name(bid)}", subtitle=f"Teacher: {teacher}" if teacher else "")
         return X.send_table("xlsx", f"gradebook-{batch_name(bid)}", head, table, "Gradebook", text_cols=("student_code",))
 

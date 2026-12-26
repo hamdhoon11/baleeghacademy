@@ -8,7 +8,7 @@ Times are Maldives time (UTC+5, no daylight saving).
 """
 import os, re, uuid, datetime as dt
 from urllib.parse import urlparse
-import classdocs, common, substitutions
+import classdocs, common, results, substitutions
 import settings_schema as SS
 from flask import abort, jsonify, request, send_from_directory, g
 
@@ -477,7 +477,8 @@ def register(app, c):
         m = need(d, "title")
         if m: return err(m)
         kind = d.get("kind", "assignment")
-        if kind not in ("assignment", "test"): return err("Kind must be assignment or test")
+        if kind not in results.TYPES: return err("Kind must be assignment, classwork, test or final_test")
+        kind, part = results.TYPES[kind]   # v0.8.89: the part of the final mark it counts in
         try: mx = int(d.get("max_points") or 100)
         except (TypeError, ValueError): return err("Maximum points must be a number")
         if mx <= 0 or mx > 1000: return err("Maximum points must be between 1 and 1000")
@@ -487,10 +488,11 @@ def register(app, c):
         if up and up.filename:
             try: stored, shown = save_file(up, ALLOWED_MATERIAL)
             except ValueError as x: return err(str(x))
-        aid = db().execute("INSERT INTO assignments(batch_id,title,description,kind,due_date,max_points,attachment,attachment_name,created_by) VALUES(?,?,?,?,?,?,?,?,?)",
-                           (bid, d["title"].strip(), (d.get("description") or "").strip() or None, kind, due, mx, stored, shown, g.user["id"])).lastrowid
+        aid = db().execute("INSERT INTO assignments(batch_id,title,description,kind,result_part,due_date,max_points,attachment,attachment_name,created_by) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                           (bid, d["title"].strip(), (d.get("description") or "").strip() or None, kind, part, due, mx, stored, shown, g.user["id"])).lastrowid
         audit("create_assignment", "assignment", aid, d["title"] + (" (with file)" if stored else ""), batch_id=bid)
-        c.notify(c.notify_students_of(bid), "assignment_new", "New " + ("test" if kind == "test" else "assignment"), d["title"].strip() + (f" (due {due[:10]})" if due else ""), f"assignments:{aid}")   # Session 28; link opens it (Session 16)
+        if not (kind == "test" and due and due[:10] < today().isoformat()):   # v0.8.89: a test that was already held is entered for its marks; nobody is told "New test"
+            c.notify(c.notify_students_of(bid), "assignment_new", "New " + ("test" if kind == "test" else "assignment"), d["title"].strip() + (f" (due {due[:10]})" if due else ""), f"assignments:{aid}")   # Session 28; link opens it (Session 16)
         db().commit()
         return jsonify(id=aid), 201
 
@@ -511,6 +513,9 @@ def register(app, c):
         if of_final_test(aid): return err(FINAL_MSG, 409)
         d = body()
         f = [k for k in ("title", "description", "due_date", "max_points") if k in d]
+        if "kind" in d:   # v0.8.89: work entered under the wrong type can be moved; its grades stay
+            if d["kind"] not in results.TYPES: return err("Kind must be assignment, classwork, test or final_test")
+            d["kind"], d["result_part"] = results.TYPES[d["kind"]]; f += ["kind", "result_part"]
         if not f: return err("Nothing to update")
         if "due_date" in d and d["due_date"] and not pdate(d["due_date"]): return err("Enter a valid due date")
         if "max_points" in d:
@@ -593,7 +598,7 @@ def register(app, c):
         ids = [b["id"] for b in my_batches(bid)]
         if not ids: return jsonify([])
         q = ",".join("?" * len(ids))
-        base = ("SELECT a.id,a.batch_id,a.title,a.description,a.kind,a.due_date,a.max_points,a.created_at,a.attachment_name,(a.attachment IS NOT NULL) AS has_attachment,b.code AS batch_code,c.name AS course_name "
+        base = ("SELECT a.id,a.batch_id,a.title,a.description,a.kind,a.result_part,a.due_date,a.max_points,a.created_at,a.attachment_name,(a.attachment IS NOT NULL) AS has_attachment,b.code AS batch_code,c.name AS course_name "
                 "FROM assignments a JOIN batches b ON b.id=a.batch_id JOIN courses c ON c.id=b.course_id")
         items = rows(f"{base} WHERE a.batch_id IN ({q}) ORDER BY COALESCE(a.due_date,'9999-12-31'),a.id DESC", ids)
         aids = [a["id"] for a in items]
@@ -604,6 +609,7 @@ def register(app, c):
         elif aids:
             cnt = assign_counts(aids)
         for a in items:
+            a["type"] = a.pop("result_part") or a["kind"]
             if u["role"] == "student":
                 s = subs.get(a["id"])
                 a["my"] = {"submission_id": s["id"] if s else None, "submitted": bool(s and s["submitted_at"]), "is_late": bool(s and s["is_late"]), "grade": s["grade"] if s else None,
@@ -657,7 +663,7 @@ def register(app, c):
                         "submitted": bool(s and s["submitted_at"]), "is_late": bool(s and s["is_late"]), "text_answer": s["text_answer"] if s else None,
                         "file_name": s["file_name"] if s else None, "has_file": bool(s and s["has_file"]), "submitted_at": s["submitted_at"] if s else None,
                         "grade": s["grade"] if s else None, "feedback": s["feedback"] if s else None})
-        return jsonify(can_edit_grades=g.user["role"] == "admin" or can("edit_grades"), assignment={k: a[k] for k in ("id", "title", "kind", "due_date", "max_points", "description")}, students=out)
+        return jsonify(can_edit_grades=g.user["role"] == "admin" or can("edit_grades"), assignment={**{k: a[k] for k in ("id", "title", "kind", "due_date", "max_points", "description")}, "type": a["result_part"] or a["kind"], "from_final_test": of_final_test(aid)}, students=out)
 
     @app.get("/api/submissions/<int:sid>/file")
     @auth(perm=A_PERM)
@@ -696,7 +702,7 @@ def register(app, c):
         else:
             if ex: db().execute("UPDATE submissions SET grade=?,feedback=?,graded_by=?,graded_at=datetime('now') WHERE id=?", (gr, fb, g.user["id"], ex["id"]))
             else: db().execute("INSERT INTO submissions(assignment_id,student_id,grade,feedback,graded_by,graded_at) VALUES(?,?,?,?,?,datetime('now'))", (aid, sid, gr, fb, g.user["id"]))
-            c.notify([sid], "grade", "Assignment graded", f"{a['title']}: {gr} / {a['max_points']}", f"assignments:{aid}")   # Session 28
+            c.notify([sid], "grade", "Test result" if a["kind"] == "test" else "Assignment graded", f"{a['title']}: {gr} / {a['max_points']}", f"assignments:{aid}")   # Session 28
             audit("grade", "assignment", aid, f"student {sid}: grade none -> {gr} (max {a['max_points']})" + (f"; feedback: {fb}" if fb else ""), batch_id=a["batch_id"], new=gr)
         db().commit()
         return jsonify(ok=True, grade=gr, changed=True)
@@ -736,7 +742,7 @@ def register(app, c):
         bids = [b["id"] for b in bs]
         if not bids: return []
         items = {b: [] for b in bids}
-        for r in rows("SELECT a.batch_id,a.id,a.title,a.kind,a.max_points,a.due_date,s.grade,s.feedback,s.is_late,(s.submitted_at IS NOT NULL) AS submitted "
+        for r in rows("SELECT a.batch_id,a.id,a.title,a.kind,COALESCE(a.result_part,a.kind) AS type,a.max_points,a.due_date,s.grade,s.feedback,s.is_late,(s.submitted_at IS NOT NULL) AS submitted "
                       f"FROM assignments a LEFT JOIN submissions s ON s.assignment_id=a.id AND s.student_id=? WHERE a.batch_id IN ({marks(len(bids))}) "
                       "AND (s.grade IS NOT NULL OR NOT EXISTS (SELECT 1 FROM final_tests t WHERE t.assignment_id=a.id)) "
                       "ORDER BY COALESCE(a.due_date,'9999-12-31'),a.id", [uid, *bids]):
@@ -751,7 +757,11 @@ def register(app, c):
     @app.get("/api/my/grades")
     @auth("student", perm="progress")
     def l_my_grades():
-        return jsonify(grades_for(g.user["id"], my_batches(request.args.get("batch_id", type=int))))
+        bs = my_batches(request.args.get("batch_id", type=int))
+        res = student_results(g.user["id"], bs)   # v0.8.89: the parts of the final mark, as the course is set up
+        return jsonify([{**x, "result": res[x["batch_id"]]} for x in grades_for(g.user["id"], bs)])
+
+    student_results = results.register(app, c, manage, roster, batch_att)
 
     # ---------- student information (Session 6) ----------
     # A directory for admins with the "student_information" area: find a student, then see profile, batches, attendance, grades and fees together.
@@ -807,8 +817,9 @@ def register(app, c):
             for r in rows(f"SELECT s.batch_id,s.session_date AS date,a.status FROM attendance a JOIN sessions s ON s.id=a.session_id WHERE a.student_id=? AND s.batch_id IN ({marks(len(live))}) "
                           "ORDER BY s.session_date DESC LIMIT 200", [uid, *live]):
                 if len(recent[r["batch_id"]]) < 10: recent[r["batch_id"]].append({"date": r["date"], "status": r["status"]})
+            res = student_results(uid, bs)
             for gr in grades_for(uid, bs):
-                progress.append({**gr, "enrollment_status": est[gr["batch_id"]], "attendance": att[gr["batch_id"]].get(uid, stat(0, 0, 0, 0)), "recent": recent[gr["batch_id"]]})
+                progress.append({**gr, "result": res[gr["batch_id"]], "enrollment_status": est[gr["batch_id"]], "attendance": att[gr["batch_id"]].get(uid, stat(0, 0, 0, 0)), "recent": recent[gr["batch_id"]]})
         fees = None
         if can("fees"):
             t = today().isoformat()
@@ -1408,7 +1419,7 @@ def register(app, c):
                 q = marks(len(ids))
                 open_a = rows(f"SELECT a.id,a.title,a.due_date,c.name AS course_name FROM assignments a JOIN batches b ON b.id=a.batch_id JOIN courses c ON c.id=b.course_id "
                               f"WHERE a.batch_id IN ({q}) AND a.kind='assignment' AND NOT EXISTS (SELECT 1 FROM submissions s WHERE s.assignment_id=a.id AND s.student_id=? "
-                              f"AND s.submitted_at IS NOT NULL) ORDER BY COALESCE(a.due_date,'9999-12-31') LIMIT 15", (*ids, u["id"]))
+                              f"AND (s.submitted_at IS NOT NULL OR s.grade IS NOT NULL)) ORDER BY COALESCE(a.due_date,'9999-12-31') LIMIT 15", (*ids, u["id"]))
                 for a in open_a:
                     late = bool(a["due_date"] and a["due_date"][:10] < t0.isoformat())
                     add("td_hand_in_due" if a["due_date"] else "td_hand_in", "todo", a["title"], a["course_name"], "bad" if late else "warn", "assignments", {"aid": a["id"]}, n=a["due_date"][:10] if a["due_date"] else None)
@@ -1484,7 +1495,7 @@ def register(app, c):
             q = ",".join("?" * len(ids)) if ids else ""
             if ids and allow("assignments"):
                 open_sql = (f"FROM assignments a JOIN batches b ON b.id=a.batch_id JOIN courses c ON c.id=b.course_id "
-                            f"WHERE a.batch_id IN ({q}) AND a.kind='assignment' AND NOT EXISTS (SELECT 1 FROM submissions s WHERE s.assignment_id=a.id AND s.student_id=? AND s.submitted_at IS NOT NULL)")
+                            f"WHERE a.batch_id IN ({q}) AND a.kind='assignment' AND NOT EXISTS (SELECT 1 FROM submissions s WHERE s.assignment_id=a.id AND s.student_id=? AND (s.submitted_at IS NOT NULL OR s.grade IS NOT NULL))")
                 todo = rows(f"SELECT a.id,a.title,a.due_date,c.name AS course_name {open_sql} ORDER BY COALESCE(a.due_date,'9999-12-31') LIMIT 8", (*ids, u["id"]))
                 n_todo = one(f"SELECT COUNT(*) n {open_sql}", (*ids, u["id"]))["n"]   # v0.8.35: the real number (the list above is cut at 8; the badge used to stop at 5)
                 for a in todo: a["overdue"] = bool(a["due_date"] and a["due_date"][:10] < t0.isoformat())
