@@ -5,7 +5,8 @@ Who does what
                              have access; can watch any test, add time, end it, read the log.
   Invigilator (own role)     sees only the tests an admin gave them, and watches those. No other part of the portal answers them (app.auth).
   Student                    sees the final tests of their batches. A test opens only when an admin has given THEM access to it.
-  Teacher                    sees the tests of their own batches and who has access. Never the link.
+  Teacher                    sees the tests of their own batches and who has access. Never the link. v0.8.91: may join the room of those tests to see,
+                             listen, talk and write; time, ending, removing and letting in stay with the invigilator and the admins.
 
 Question paper, hand-in and grading (v0.8.86): finalpapers.py.
 
@@ -26,9 +27,9 @@ seconds instead; only the newest is kept (final_test_students.frame) and it is e
   DELETE /api/final-tests/<id>                         admin
   POST   /api/final-tests/<id>/access                  admin: {student_ids, on}
   POST   /api/final-tests/<id>/reopen                  admin: undo "End the test"
-  -- the invigilator's room (admin with the area, or an invigilator of this test)
+  -- the invigilator's room (admin with the area, or an invigilator of this test; v0.8.91: the batch's own teacher for monitor, frame, hand_down)
   GET    /api/final-tests/<id>/monitor?peer=&after=    everything on the screen, and the connection notes for this page
-  POST   /api/final-tests/<id>/students/<sid>/action   {action: remove | allow | add_time | hand_down, minutes, reason}
+  POST   /api/final-tests/<id>/students/<sid>/action   {action: remove | allow | add_time | hand_down | pages_ok | pages_back, minutes, reason}
   GET    /api/final-tests/<id>/students/<sid>/frame    the newest still picture
   POST   /api/final-tests/<id>/add-time                {minutes}: for everyone
   POST   /api/final-tests/<id>/end
@@ -36,7 +37,8 @@ seconds instead; only the newest is kept (final_test_students.frame) and it is e
   POST   /api/final-tests/<id>/enter                   {client, accept_rules}
   POST   /api/final-tests/<id>/beat                    {client, cam, mic, away, hand, after}: every few seconds; answers with the state of the test
   POST   /api/final-tests/<id>/frame                   {client, image}
-  POST   /api/final-tests/<id>/finish                  {client}
+  POST   /api/final-tests/<id>/hand-in                 {client}: v0.8.92, a test with pages: the invigilator checks them now (finalpapers.py)
+  POST   /api/final-tests/<id>/finish                  {client}; a test with pages: only after the invigilator's OK
   -- both
   POST   /api/final-tests/<id>/messages                {body, student_id}
   POST   /api/final-tests/<id>/signal                  {peer, to, kind, data}
@@ -55,6 +57,8 @@ MVT = dt.timezone(dt.timedelta(hours=5))
 ONLINE_SECONDS = 20          # a student not heard from for this long shows as "No connection"
 MAX_FRAME = 60_000           # bytes of one still picture
 MAX_SIGNAL = 30_000
+CHECK_MIN = 30               # v0.8.92: a student who handed in may wait this long after the close for the invigilator to check the pages
+REDO_MIN = 5                 # and has at least this long when the pages are sent back
 SIGNAL_SECONDS = 120         # connection notes older than this are useless
 CLIENT = re.compile(r"^[A-Za-z0-9]{8,40}$")
 ENROLLED = "('active','completed')"
@@ -75,6 +79,7 @@ def register(app, c, now, setting):
     db, rows, one, audit, err, auth = c.db, c.rows, c.one, c.audit, c.err, c.auth
     ADMIN = auth("admin", perm=AREA)
     STAFF = auth("admin", "invigilator", perm={"admin": AREA})
+    ROOM = auth("admin", "teacher", "invigilator", perm={"admin": AREA, "teacher": "classroom"})   # v0.8.91: teachers join, they do not run the test
     STUDENT = auth("student")
 
     # ---------- times ----------
@@ -94,7 +99,8 @@ def register(app, c, now, setting):
         e = w + mins(T["duration_min"]) + mins(T["extra_min"]) + mins(st["extra_min"] if st else 0)
         if T["ended_at"]: e = min(e, parse(T["ended_at"]))
         if st and st["wrote_at"]: e = min(e, parse(st["wrote_at"]))   # this student stopped writing early: their hand-in time runs from then
-        return {"opens": s - mins(T["early_min"]), "starts": s, "writes": w, "ends": e, "closes": e + mins(T["handin_min"]) + mins(st["handin_extra"] if st else 0)}
+        return {"opens": s - mins(T["early_min"]), "starts": s, "writes": w, "ends": e,
+                "closes": e + mins(T["handin_min"]) + mins(st["handin_extra"] if st else 0) + mins(CHECK_MIN if st and st["check_state"] in ("waiting", "ok") else 0)}
 
     def phase(k, n=None):
         n = n or utcnow()
@@ -121,6 +127,13 @@ def register(app, c, now, setting):
         T = test(tid)
         if T and (g.user["role"] == "admin" or one("SELECT 1 AS x FROM final_test_invigilators WHERE test_id=? AND user_id=?", (tid, g.user["id"]))): return T
 
+    def sit(tid):
+        """v0.8.91: the test when this person may be in its room (ROOM routes): whoever may watch it, and the teacher of its own batch. Kept apart from
+        watch(), which also decides who runs the test and who checks the papers."""
+        if g.user["role"] != "teacher": return watch(tid)
+        T = test(tid)
+        return T if T and T["batch_id"] in app.extensions["teacher_batches"](g.user["id"]) else None
+
     def mine(tid):
         """(test, this student's row) or (None, None): in the batch, or already given access."""
         T = test(tid)
@@ -139,7 +152,7 @@ def register(app, c, now, setting):
             k = clock(T, r)
             if n < k["closes"]: continue   # this student has extra time
             if r["status"] == "in":
-                db().execute("UPDATE final_test_students SET status='finished', work='submitted', handed_in_at=?, finished_at=?, client_id=NULL, frame=NULL, hand=0, away=0, cam=0, mic=0 WHERE test_id=? AND student_id=? AND status='in'",
+                db().execute("UPDATE final_test_students SET status='finished', work='submitted', handed_in_at=COALESCE(handed_in_at,?), finished_at=?, client_id=NULL, frame=NULL, hand=0, away=0, cam=0, mic=0 WHERE test_id=? AND student_id=? AND status='in'",
                              (text(k["closes"]), text(k["closes"]), T["id"], r["student_id"]))
                 event(T["id"], r["student_id"], "time_up")
             else: db().execute("UPDATE final_test_students SET frame=NULL WHERE test_id=? AND student_id=?", (T["id"], r["student_id"]))
@@ -152,7 +165,9 @@ def register(app, c, now, setting):
     def card(T, st=None):
         """What everyone who may see the test gets about it (never the link)."""
         k = clock(T, st)
-        return {"id": T["id"], "title": T["title"], "batch_id": T["batch_id"], "batch_code": T["batch_code"], "course_name": T["course_name"], "course_level": T["course_level"],
+        # room: the test room can be opened, also after the close while someone still waits for the invigilator's OK (v0.8.92)
+        room = phase(clock(T)) != "over" or bool(one("SELECT 1 AS x FROM final_test_students WHERE test_id=? AND status='in'", (T["id"],)))
+        return {"room": room, "id": T["id"], "title": T["title"], "batch_id": T["batch_id"], "batch_code": T["batch_code"], "course_name": T["course_name"], "course_level": T["course_level"],
                 "duration_min": T["duration_min"], "camera": T["camera"], "mic": bool(T["mic"]), "handin_min": T["handin_min"], "late_min": T["late_min"], "early_min": T["early_min"],
                 "reading_min": reading(T), "has_paper": bool(T["paper_file"]), "uploads": bool(T["uploads"]), "max_points": T["max_points"],
                 "phase": phase(k), "ended": bool(T["ended_at"]), "invigilators": [i["full_name"] for i in invigilators(T["id"])], **times(k)}
@@ -181,6 +196,7 @@ def register(app, c, now, setting):
                 x = card(T)
                 x["counts"] = {r["status"]: r["n"] for r in rows("SELECT status, COUNT(*) AS n FROM final_test_students WHERE test_id=? GROUP BY status", (T["id"],))}
                 x["work"] = papers.counts(T)
+                x["can_join"] = u["role"] != "teacher" or T["batch_id"] in app.extensions["teacher_batches"](u["id"])
                 if u["role"] == "invigilator": x["rules"] = rules_of(T)
                 if u["role"] == "admin": x["has_link"] = bool(T["test_url"])
             out.append(x)
@@ -376,14 +392,14 @@ def register(app, c, now, setting):
         return out
 
     @app.get("/api/final-tests/<int:tid>/monitor")
-    @STAFF
+    @ROOM
     def ft_monitor(tid):
-        T = watch(tid)
+        T = sit(tid)
         if not T: return err("Final test not found", 404)
         close_out(T)
         n, peer = utcnow(), request.args.get("peer") or ""
         seen = text(n - dt.timedelta(seconds=ONLINE_SECONDS))
-        ss = rows("SELECT s.student_id AS id,u.full_name,u.login_id,s.status,s.entered_at,s.finished_at,s.last_seen_at,s.extra_min,s.handin_extra,s.wrote_at,s.cam,s.mic,s.away,s.away_count,s.hand,s.client_id,s.late_ok,"
+        ss = rows("SELECT s.student_id AS id,u.full_name,u.login_id,s.status,s.entered_at,s.finished_at,s.last_seen_at,s.extra_min,s.handin_extra,s.wrote_at,s.cam,s.mic,s.away,s.away_count,s.hand,s.client_id,s.late_ok,s.check_state,"
                   "CASE WHEN s.frame IS NULL THEN NULL ELSE s.frame_at END AS frame_at FROM final_test_students s JOIN users u ON u.id=s.student_id WHERE s.test_id=? ORDER BY u.full_name", (tid,))
         pages = {r["student_id"]: r["n"] for r in rows("SELECT student_id, COUNT(*) AS n FROM final_test_files WHERE test_id=? GROUP BY student_id", (tid,))}
         for s in ss:
@@ -395,15 +411,16 @@ def register(app, c, now, setting):
         after, aev = request.args.get("after", 0, type=int), request.args.get("after_event", 0, type=int)
         msgs = rows("SELECT m.id,m.student_id,m.from_staff,m.body,m.at,u.full_name AS author,s.full_name AS student FROM final_test_messages m LEFT JOIN users u ON u.id=m.user_id "
                     "LEFT JOIN users s ON s.id=m.student_id WHERE m.test_id=? AND m.id>? ORDER BY m.id LIMIT 300", (tid, after))
-        return jsonify(test=card(T), now=ts(n), students=ss, messages=msgs, events=events(tid, aev, 200), signals=sig, ice=ice())
+        return jsonify(test=card(T), now=ts(n), students=ss, messages=msgs, events=events(tid, aev, 200), signals=sig, ice=ice(), can_control=g.user["role"] != "teacher")
 
     @app.post("/api/final-tests/<int:tid>/students/<int:sid>/action")
-    @STAFF
+    @ROOM
     def ft_action(tid, sid):
-        T = watch(tid); st = row(tid, sid) if T else None
+        T = sit(tid); st = row(tid, sid) if T else None
         if not st: return err("Student not found in this test", 404)
         d = request.get_json(silent=True) or {}
         a, me = d.get("action"), g.user["id"]
+        if g.user["role"] == "teacher" and a != "hand_down": return err("Only the invigilator or an admin can do this", 403)
         W = " WHERE test_id=? AND student_id=?"
         if a == "remove":
             if st["status"] == "removed": return jsonify(ok=True)
@@ -414,7 +431,7 @@ def register(app, c, now, setting):
         elif a == "allow":   # after "removed", "finished" by mistake, or too late to enter
             if st["status"] == "in": return err("This student is already in the test", 409)
             if st["work"] in ("sent", "released", "graded", "published"): return err("This student's work has already been sent on", 409)
-            db().execute("UPDATE final_test_students SET status='allowed', late_ok=1, finished_at=NULL, work=NULL, handed_in_at=NULL, wrote_at=NULL" + W, (tid, sid))
+            db().execute("UPDATE final_test_students SET status='allowed', late_ok=1, finished_at=NULL, work=NULL, handed_in_at=NULL, wrote_at=NULL, check_state=NULL, check_note=NULL" + W, (tid, sid))
             event(tid, sid, "allowed", None, me); audit("final_test_allow", "final_test", tid, f"student {sid}", batch_id=T["batch_id"])
             c.notify([sid], "final_test", f"You can enter the test: {T['title']}", "The invigilator has let you in.", f"final_test:{tid}")
         elif a == "add_time":
@@ -424,6 +441,18 @@ def register(app, c, now, setting):
             col = "handin_extra" if phase(clock(T, st)) == "handin" else "extra_min"   # while handing in: more time to upload
             db().execute(f"UPDATE final_test_students SET {col}={col}+?" + W, (m, tid, sid))
             event(tid, sid, "time_added", str(m), me); audit("final_test_time", "final_test", tid, f"student {sid}: {m} minutes added", batch_id=T["batch_id"])
+        elif a in ("pages_ok", "pages_back"):   # v0.8.92: the student has handed in and waits
+            if st["status"] != "in" or st["check_state"] not in ("waiting", "ok"): return err("This student has no pages waiting to be checked", 409)
+            if a == "pages_ok":
+                if st["check_state"] == "ok": return jsonify(ok=True)
+                db().execute("UPDATE final_test_students SET check_state='ok', check_note=NULL" + W, (tid, sid)); event(tid, sid, "pages_ok", None, me)
+            else:
+                why = str(d.get("reason") or "").strip()[:300]
+                if not why: return err("Write what the student should do")
+                left = (clock(T, {**st, "check_state": None})["closes"] - utcnow()).total_seconds()   # enough time to do it, also when the hand-in time is nearly or already over
+                more = max(0, -int(-(REDO_MIN * 60 - left) // 60))
+                db().execute("UPDATE final_test_students SET check_state='back', check_note=?, handed_in_at=NULL, handin_extra=handin_extra+?" + W, (why, more, tid, sid)); event(tid, sid, "pages_back", why, me)
+            audit("final_test_" + a, "final_test", tid, f"student {sid}" + (f": {why}" if a == "pages_back" else ""), batch_id=T["batch_id"])
         elif a == "hand_down": db().execute("UPDATE final_test_students SET hand=0" + W, (tid, sid))
         else: return err("Unknown action")
         db().commit()
@@ -435,9 +464,9 @@ def register(app, c, now, setting):
         return m if 1 <= m <= 120 else None
 
     @app.get("/api/final-tests/<int:tid>/students/<int:sid>/frame")
-    @STAFF
+    @ROOM
     def ft_frame_get(tid, sid):
-        st = row(tid, sid) if watch(tid) else None
+        st = row(tid, sid) if sit(tid) else None
         if not st or not st["frame"]: return err("No picture", 404)
         return Response(base64.b64decode(st["frame"]), mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
 
@@ -526,12 +555,13 @@ def register(app, c, now, setting):
         db().commit()
         ready = T["camera"] != "required" or cam
         url = T["test_url"] if ph in ("running", "handin") else None
-        msgs = rows("SELECT id,student_id,from_staff,body,at FROM final_test_messages WHERE test_id=? AND id>? AND (student_id=? OR (student_id IS NULL AND from_staff=1)) ORDER BY id LIMIT 100",
+        msgs = rows("SELECT m.id,m.student_id,m.from_staff,m.body,m.at,CASE WHEN u.role='teacher' THEN u.full_name END AS teacher FROM final_test_messages m LEFT JOIN users u ON u.id=m.user_id "
+                    "WHERE m.test_id=? AND m.id>? AND (m.student_id=? OR (m.student_id IS NULL AND m.from_staff=1)) ORDER BY m.id LIMIT 100",
                     (tid, int(d.get("after") or 0) if str(d.get("after") or 0).isdigit() else 0, sid))
         return jsonify(status="in", url=(embed_url(url) if T["embed"] else url) if url and ready else None, embed=bool(T["embed"]), has_link=bool(T["test_url"]),
                        signals=sig, messages=msgs, hand=bool(hand), **base,
                        has_paper=bool(T["paper_file"]), paper=T["paper_file"][:12] if T["paper_file"] and ready and ph in ("reading", "running") else None,
-                       uploads=bool(T["uploads"]), files=papers.files(tid, sid) if paper_handin else [])
+                       uploads=bool(T["uploads"]), files=papers.files(tid, sid) if paper_handin else [], check=st["check_state"], check_note=st["check_note"])
 
     @app.post("/api/final-tests/<int:tid>/frame")
     @STUDENT
@@ -556,15 +586,15 @@ def register(app, c, now, setting):
             db().execute("UPDATE final_test_students SET status='allowed', client_id=NULL, frame=NULL, cam=0, mic=0, hand=0 WHERE test_id=? AND student_id=?", (tid, g.user["id"]))
             event(tid, g.user["id"], "left_before"); db().commit()
             return jsonify(ok=True, status="allowed")
-        db().execute("UPDATE final_test_students SET status='finished', work='submitted', handed_in_at=?, finished_at=?, client_id=NULL, frame=NULL, cam=0, mic=0, hand=0, away=0 WHERE test_id=? AND student_id=?",
+        if T["uploads"] and st["check_state"] != "ok": return err("The invigilator has to check your pages first" if st["check_state"] == "waiting" else "Hand in your pages first", 409)
+        db().execute("UPDATE final_test_students SET status='finished', work='submitted', handed_in_at=COALESCE(handed_in_at,?), finished_at=?, client_id=NULL, frame=NULL, cam=0, mic=0, hand=0, away=0 WHERE test_id=? AND student_id=?",
                      (text(utcnow()), text(utcnow()), tid, g.user["id"]))
-        if T["uploads"]: event(tid, g.user["id"], "handed_in", str(len(papers.files(tid, g.user["id"]))))
-        else: event(tid, g.user["id"], "finished")
+        event(tid, g.user["id"], "finished")
         db().commit()
         return jsonify(ok=True, status="finished")
 
     # ---------- both sides ----------
-    BOTH = auth("admin", "invigilator", "student", perm={"admin": AREA})
+    BOTH = auth("admin", "teacher", "invigilator", "student", perm={"admin": AREA, "teacher": "classroom"})
 
     @app.post("/api/final-tests/<int:tid>/messages")
     @BOTH
@@ -576,7 +606,7 @@ def register(app, c, now, setting):
             if bad: return bad
             sid, staff = g.user["id"], 0
         else:
-            T, staff = watch(tid), 1
+            T, staff = sit(tid), 1
             if not T: return err("Final test not found", 404)
             sid = d.get("student_id") or None
             if sid is not None and not (str(sid).isdigit() and row(tid, int(sid))): return err("Student not found in this test", 404)
@@ -597,9 +627,9 @@ def register(app, c, now, setting):
             frm, ok = f"s:{g.user['id']}", kind == "offer" and re.fullmatch(r"v:\d+:[A-Za-z0-9]{8,40}", to)
             if ok:   # only to someone who may watch this test
                 v = one("SELECT id,role,permissions FROM users WHERE id=? AND is_active=1", (int(to.split(":")[1]),))
-                ok = v and ((v["role"] == "admin" and c.has_perm(v, AREA)) or one("SELECT 1 AS x FROM final_test_invigilators WHERE test_id=? AND user_id=?", (tid, v["id"])))
+                ok = v and ((v["role"] == "admin" and c.has_perm(v, AREA)) or (v["role"] == "teacher" and c.has_perm(v, "classroom") and T["batch_id"] in app.extensions["teacher_batches"](v["id"])) or one("SELECT 1 AS x FROM final_test_invigilators WHERE test_id=? AND user_id=?", (tid, v["id"])))
         else:
-            if not watch(tid): return err("Final test not found", 404)
+            if not sit(tid): return err("Final test not found", 404)
             frm = str(d.get("peer") or "")
             m = re.fullmatch(r"s:(\d+)", to)
             ok = re.fullmatch(rf"v:{g.user['id']}:[A-Za-z0-9]{{8,40}}", frm) and kind in ("want", "answer", "snap") and m and row(tid, int(m.group(1)))
