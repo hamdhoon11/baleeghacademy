@@ -5,6 +5,10 @@ In the test (times: finaltest.clock)
   running   they write; the paper stays on the screen (and the test link, when the test also has one)
   handin    they photograph or scan their pages and upload them. "Stop writing" starts this earlier for one student.
 
+            v0.8.92: "Hand in" -> check_state waiting: the student stays in the test area while the invigilator looks at the pages in the test room.
+            "ok" -> the student may press Finish; "back" (with a reason) -> the student corrects the pages and hands in again. Nobody is shut out by
+            a slow check: waiting lasts up to finaltest.CHECK_MIN after the close, then the work counts as handed in.
+
 After the test each student's work moves through these steps (final_test_students.work). Every move is in the test's log.
   submitted   handed in: with the invigilator, who checks the pages (and may add a missing one, or take away a wrong one)
       send -> sent         waits for an admin
@@ -18,6 +22,7 @@ After the test each student's work moves through these steps (final_test_student
   DELETE /api/final-tests/<id>/paper                 admin
   GET    /api/final-tests/<id>/paper?client=         admin and invigilator; the student in the test while reading or writing; the teacher when it is over
   POST   /api/final-tests/<id>/stop-writing          student {client}
+  POST   /api/final-tests/<id>/hand-in               student {client}
   POST   /api/final-tests/<id>/files                 multipart {file}: the student in the hand-in time (client), or the invigilator/admin for one (student_id)
   GET    /api/final-tests/<id>/files/<fid>           the student whose it is; invigilator and admin; the teacher once it is released
   DELETE /api/final-tests/<id>/files/<fid>?client=   the same people as the upload
@@ -158,12 +163,25 @@ def register(app, c, ft):
         ft.event(tid, g.user["id"], "stopped_writing"); db().commit()
         return jsonify(ok=True)
 
+    @app.post("/api/final-tests/<int:tid>/hand-in")
+    @ft.STUDENT
+    def fp_hand_in(tid):
+        T, st, bad = ft.inside(tid)
+        if bad: return bad
+        if not T["uploads"]: return err("This test has no pages to hand in", 409)
+        if st["check_state"] in ("waiting", "ok"): return jsonify(ok=True)   # pressed twice
+        if ft.phase(ft.clock(T, st)) != "handin": return err("Pages can be handed in only in the hand-in time", 409)
+        db().execute("UPDATE final_test_students SET check_state='waiting', check_note=NULL, handed_in_at=?, away=0 WHERE test_id=? AND student_id=?", (ft.text(ft.utcnow()), tid, g.user["id"]))
+        ft.event(tid, g.user["id"], "handed_in", str(len(files(tid, g.user["id"])))); db().commit()
+        return jsonify(ok=True)
+
     def hand(tid, sid=None):
         """Who may add or take away pages now: (test, student id, error answer)."""
         if g.user["role"] == "student":
             T, st, bad = ft.inside(tid)
             if bad: return None, None, bad
             if not T["uploads"]: return None, None, err("This test has no pages to hand in", 409)
+            if st["check_state"] in ("waiting", "ok"): return None, None, err("You have already handed in your pages", 409)
             if ft.phase(ft.clock(T, st)) != "handin": return None, None, err("Pages can be uploaded only in the hand-in time", 409)
             return T, g.user["id"], None
         T = ft.watch(tid)
@@ -232,7 +250,7 @@ def register(app, c, ft):
                        "WHERE s.test_id=? ORDER BY u.full_name", (tid,)):
             s = state(st)
             if role == "teacher" and s not in TEACHER_SEES: waiting += 1 if s else 0; continue
-            x = {"id": st["student_id"], "full_name": st["full_name"], "login_id": st["login_id"], "status": st["status"], "state": s, "handed_in_at": st["handed_in_at"],
+            x = {"id": st["student_id"], "full_name": st["full_name"], "login_id": st["login_id"], "status": st["status"], "state": s, "handed_in_at": st["handed_in_at"], "checked": st["check_state"] == "ok",
                  "away_count": st["away_count"], "files": by.get(st["student_id"], [])}
             if s and (role != "invigilator" or s == "submitted"): x["note"] = st["work_note"]   # a note from an admin to whoever has the work now
             if role != "invigilator": x.update(grade=st["grade"], feedback=st["feedback"], graded_by=st["graded_by_name"])   # an invigilator never sees grades

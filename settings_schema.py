@@ -16,7 +16,7 @@ Use the reading time only to read the paper. Do not write until the writing time
 Do not take screenshots or share the questions.
 The time ends at the same moment for everyone. Entering late does not give you more time.
 When the time is up, stop writing at once. If the test is a form, press Submit in it.
-If you write on paper, take a clear photo or scan of every page and upload them all before the hand-in time ends. Then press Hand in.
+If you write on paper, take a clear photo or scan of every page and upload them all before the hand-in time ends. Then press Hand in, and wait: when the invigilator has checked your pages you can press Finish.
 If something goes wrong, press Raise hand or send the invigilator a message.
 The invigilator may remove you from the test if you break these rules."""
 

@@ -62,7 +62,7 @@ OPEN = {
  ("POST", "/api/final-tests/<int:tid>/students/<int:sid>/action"): ("admin", "teacher", "invigilator"), ("GET", "/api/final-tests/<int:tid>/students/<int:sid>/frame"): ("admin", "teacher", "invigilator"),
  ("POST", "/api/final-tests/<int:tid>/add-time"): AI, ("POST", "/api/final-tests/<int:tid>/end"): AI, ("POST", "/api/final-tests/<int:tid>/enter"): ("student",),
  ("POST", "/api/final-tests/<int:tid>/beat"): ("student",), ("POST", "/api/final-tests/<int:tid>/frame"): ("student",), ("POST", "/api/final-tests/<int:tid>/finish"): ("student",),
- ("GET", "/api/final-tests/<int:tid>/paper"): FT4, ("POST", "/api/final-tests/<int:tid>/stop-writing"): ("student",),   # v0.8.86: finalpapers.py
+ ("GET", "/api/final-tests/<int:tid>/paper"): FT4, ("POST", "/api/final-tests/<int:tid>/stop-writing"): ("student",), ("POST", "/api/final-tests/<int:tid>/hand-in"): ("student",),   # v0.8.86: finalpapers.py
  ("POST", "/api/final-tests/<int:tid>/files"): AIS, ("GET", "/api/final-tests/<int:tid>/files/<int:fid>"): FT4, ("DELETE", "/api/final-tests/<int:tid>/files/<int:fid>"): AIS,
  ("GET", "/api/final-tests/<int:tid>/papers"): ("admin", "teacher", "invigilator"), ("POST", "/api/final-tests/<int:tid>/papers/move"): ("admin", "teacher", "invigilator"),
  ("POST", "/api/final-tests/<int:tid>/papers/<int:sid>/grade"): AT,

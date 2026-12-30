@@ -1003,6 +1003,8 @@ CREATE TABLE IF NOT EXISTS final_test_students (
   graded_by INTEGER REFERENCES users(id),
   graded_at TEXT,
   work_note TEXT,                           -- why it was sent back
+  check_state TEXT,                         -- v0.8.92: handed in, still in the test area: waiting, ok (may press Finish), back (hand in again)
+  check_note TEXT,
   PRIMARY KEY (test_id, student_id)
 );
 CREATE TABLE IF NOT EXISTS final_test_files (   -- v0.8.86: the students' scanned pages

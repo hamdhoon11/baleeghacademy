@@ -21,6 +21,7 @@ class V0886(base.V0885):
     def ready(self, **k): self.new(test_url="", **k); self.up("/paper"); self.access(self.s1, self.s2); self.at(14, 0)
     def handed_in(self):
         self.ready(); self.enter(); self.beat(); self.at(15, 11); self.beat(); self.up("/files", JPG, "p1.jpg", self.S1, client=CL); self.up("/files", PDF, "p2.pdf", self.S1, client=CL)
+        self.ok("post", self.u + "/hand-in", {"client": CL}, self.S1); self.ok("post", f"{self.u}/students/{self.s1}/action", {"action": "pages_ok"}, self.I)   # v0.8.92
         self.assertEqual(self.ok("post", self.u + "/finish", {"client": CL}, self.S1)["status"], "finished"); self.at(15, 30)
 
     def test_11_reading_then_writing_then_hand_in(self):

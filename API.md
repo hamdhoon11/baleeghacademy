@@ -534,3 +534,7 @@ With `all_classes` a teacher may also GET the class routes of any batch (attenda
 ## v0.8.91: teachers in the final test room
 
 The batch's own teacher (area `classroom`) may use `GET /api/final-tests/<id>/monitor`, `GET .../students/<sid>/frame`, `POST .../messages`, `POST .../signal` and `POST .../students/<sid>/action` with `hand_down` only (other actions 403). `monitor` has `can_control`; `GET /api/final-tests` has `can_join`.
+
+## v0.8.92: checking the pages before Finish
+
+`POST /api/final-tests/<id>/hand-in` (student, `{client}`). `POST .../students/<sid>/action` takes `pages_ok` and `pages_back` (`reason` required), invigilator and admin. `POST .../finish` answers 409 before the OK when the test has uploads. `beat` has `check`, `check_note`; `monitor` students have `check_state`; tests have `room`.

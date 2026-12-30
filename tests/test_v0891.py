@@ -53,5 +53,4 @@ class V0891(B.V0885):
 
 
 for n in [n for n in dir(B.V0885) if n.startswith("test_") and n not in V0891.__dict__]: setattr(V0891, n, None)   # only the tests above
-del B.V0885
 if __name__ == "__main__": unittest.main()

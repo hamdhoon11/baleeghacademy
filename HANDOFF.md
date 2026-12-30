@@ -655,3 +655,6 @@
 
 ## Done: v0.8.91 (see CHANGES-v0.8.91.md)
 - finaltest.py: `sit()` lets the batch's own teacher into the test room (see, listen, talk, write, hand_down); `watch()` still decides who runs the test. Tests: test_v0891.py, e2e_v0891.py.
+
+## Done: v0.8.92 (see CHANGES-v0.8.92.md)
+- Final test with pages: Hand in -> invigilator checks in the room (final_test_students.check_state) -> Finish. Tests: test_v0892.py, e2e_v0892.py.

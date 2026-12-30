@@ -17,7 +17,7 @@ const ftMeta = x => `<b dir="auto">${esc(x.title)}</b> ${ftTag(FT_PH[x.phase])}<
 const FT_EV = {entered: "entered the test area", entered_again: "came back into the test area", other_device: "opened the test again (a reload, or another device or tab)", left_before: "left before the start", left_page: "left the test page",
   back: "came back to the test page", cam_on: "turned the camera on", cam_off: "camera went off", hand: "raised a hand", gap: "had no connection for {n} seconds", finished: "finished the test", time_up: "was still inside when the time ended",
   removed: "was removed: {n}", allowed: "was let in", time_added: "got {n} more minutes", ended: "The test was ended", reopened: "The test was opened again",
-  stopped_writing: "stopped writing and is handing in", handed_in: "handed in, files uploaded: {n}", page_added: "got a page added: {n}", page_removed: "had a page taken away: {n}", paper_replaced: "The question paper was replaced",
+  stopped_writing: "stopped writing and is handing in", pages_ok: "had the pages checked and may finish", pages_back: "had the pages sent back: {n}", handed_in: "handed in, files uploaded: {n}", page_added: "got a page added: {n}", page_removed: "had a page taken away: {n}", paper_replaced: "The question paper was replaced",
   work_send: "work checked and sent to the admin", work_return: "work sent back to the invigilator: {n}", work_approve: "work approved and sent to the teacher", work_submit: "grade sent to the admin", work_return_grades: "grade sent back to the teacher: {n}", work_publish: "grade approved, now in the gradebook"};
 const ftEvent = e => { const s = t(e.kind === "time_added" && !e.student_id ? "{n} minutes added for everyone" : FT_EV[e.kind] || e.kind).replace("{n}", e.detail || ""); return `${e.student_id ? `<b dir="auto">${esc(e.student || t("A removed student"))}</b> ` : ""}${esc(s)}${e.by_name ? ` <span class="hint">(${esc(e.by_name)})</span>` : ""}`; };
 const FT_WARN = ["left_page", "cam_off", "removed", "gap"];
@@ -29,7 +29,7 @@ views.final_test = async () => {
   const h = `<h1>${t("final_test")}</h1>`;
   if (role === "student") return h + ftStudentList(r);
   if (role === "invigilator" && S.ft) return ftInvigilate(r.tests.find(x => x.id === S.ft));
-  if (role === "invigilator") return h + (r.tests.map(x => `<div class="panel cl"><div>${ftMeta(x)}<br>${ftWork(x)}</div><div class="rowflex">${x.phase === "over" ? "" : `<button class="btn" data-do="ftWatch" data-id="${x.id}">${t("Open the test room")}</button>`}${x.phase === "early" ? "" : `<button class="btn${x.work.submitted ? " alt" : ""}" data-do="ftOpen" data-id="${x.id}">${t("Check the papers")}</button>`}</div></div>`).join("")
+  if (role === "invigilator") return h + (r.tests.map(x => `<div class="panel cl"><div>${ftMeta(x)}<br>${ftWork(x)}</div><div class="rowflex">${!x.room ? "" : `<button class="btn" data-do="ftWatch" data-id="${x.id}">${t("Open the test room")}</button>`}${x.phase === "early" ? "" : `<button class="btn${x.work.submitted ? " alt" : ""}" data-do="ftOpen" data-id="${x.id}">${t("Check the papers")}</button>`}</div></div>`).join("")
     || `<div class="panel"><p>${t("No tests yet. When an admin chooses you as the invigilator of a test, it appears here.")}</p></div>`) + `<div class="panel"><h2>${t("Test rules")}</h2>${ftRules(r.rules)}</div>`;
   return h + `<p class="hint">${t("Set up a final test, give students access and watch it live. Nothing is recorded.")}</p>` + await ftNew() + ftAdminList(r.tests);
 };
@@ -38,11 +38,11 @@ CT.final_test = async b => {
   if (S.user.role === "admin") return await ftNew(b.id) + ftAdminList(r.tests) + `<div class="panel"><h2>${t("Test rules")}</h2>${ftRules(r.rules)}</div>`;
   const full = await Promise.all(r.tests.slice(0, 5).map(x => api("/final-tests/" + x.id)));
   const work = await Promise.all(full.map(x => x.phase === "over" ? api(`/final-tests/${x.id}/papers`) : null));   // v0.8.86: the teacher grades here
-  return (full.map((x, i) => `<div class="panel">${ftMeta(x)}${!b.ro && r.tests[i].can_join && x.phase !== "over" ? `<p class="mt1"><button class="btn" data-do="ftWatch" data-id="${x.id}">${t("Join the test room")}</button></p><p class="hint">${t("You can see, listen, talk and write to students. The invigilator runs the test: time, ending it and removing a student stay with them.")}</p>` : ""}${work[i] ? ftPapers(work[i], b.ro) : ""}<details class="ft-d"><summary>${t("Students")} (${x.students.filter(s => s.access).length} / ${x.students.length})</summary>${x.students.map(s => `<div class="cl"><span dir="auto">${esc(s.full_name)}</span>${s.access ? ftTag(FT_ST[s.status]) : tag(t("No access yet"), "warn")}</div>`).join("")}</details></div>`).join("")
+  return (full.map((x, i) => `<div class="panel">${ftMeta(x)}${!b.ro && r.tests[i].can_join && x.room ? `<p class="mt1"><button class="btn" data-do="ftWatch" data-id="${x.id}">${t("Join the test room")}</button></p><p class="hint">${t("You can see, listen, talk and write to students. The invigilator runs the test: time, ending it and removing a student stay with them.")}</p>` : ""}${work[i] ? ftPapers(work[i], b.ro) : ""}<details class="ft-d"><summary>${t("Students")} (${x.students.filter(s => s.access).length} / ${x.students.length})</summary>${x.students.map(s => `<div class="cl"><span dir="auto">${esc(s.full_name)}</span>${s.access ? ftTag(FT_ST[s.status]) : tag(t("No access yet"), "warn")}</div>`).join("")}</details></div>`).join("")
     || `<div class="panel"><p>${t("No final test yet. The academy's admin sets it up.")}</p></div>`) + `<div class="panel"><h2>${t("Test rules")}</h2>${ftRules(r.rules)}</div>`;
 };
 const ftAdminList = tests => tests.map(x => { const c = x.counts, n = Object.values(c).reduce((a, b) => a + b, 0);
-  return `<div class="panel cl"><div>${ftMeta(x)}<br>${n ? tag(t("ft_n_access").replace("{n}", n), "ok") : tag(t("Nobody has access yet"), "warn")} ${x.has_link || x.has_paper ? "" : tag(t("No question paper or link yet"), "bad")} ${ftWork(x)}</div><div class="rowflex"><button class="btn sm" data-do="ftOpen" data-id="${x.id}">${t("Manage")}</button>${x.phase === "over" ? "" : `<button class="btn sm alt" data-do="ftWatch" data-id="${x.id}">${t("Open the test room")}</button>`}</div></div>`; }).join("")
+  return `<div class="panel cl"><div>${ftMeta(x)}<br>${n ? tag(t("ft_n_access").replace("{n}", n), "ok") : tag(t("Nobody has access yet"), "warn")} ${x.has_link || x.has_paper ? "" : tag(t("No question paper or link yet"), "bad")} ${ftWork(x)}</div><div class="rowflex"><button class="btn sm" data-do="ftOpen" data-id="${x.id}">${t("Manage")}</button>${!x.room ? "" : `<button class="btn sm alt" data-do="ftWatch" data-id="${x.id}">${t("Open the test room")}</button>`}</div></div>`; }).join("")
   || `<div class="panel"><p>${t("No final tests yet.")}</p></div>`;
 
 function ftStudentList(r) {
@@ -110,7 +110,7 @@ async function ftDetail(id) {
     <tr><th scope="row">${t("Link to the test")}</th><td>${x.test_url ? `<a href="${esc(safeUrl(x.test_url))}" target="_blank" rel="noopener" dir="ltr">${esc(x.test_url)}</a>` : esc(t("None"))}</td></tr>
     <tr><th scope="row">${t("Test area opens")}</th><td><bdi dir="ltr">${esc(ftWhen(x.opens_at))}</bdi></td></tr>
     <tr><th scope="row">${t("Camera")}</th><td>${t({required: "Required", optional: "Optional", off: "Off"}[x.camera])}${x.mic ? " · " + esc(t("microphone on")) : ""}</td></tr></tbody></table>
-    <div class="rowflex mt1">${x.phase === "over" ? "" : `<button class="btn" data-do="ftWatch" data-id="${id}">${t("Open the test room")}</button>`}<button class="btn alt" data-do="ftEdit" data-id="${id}">${t(edit ? "Close editing" : "Change the setup")}</button>${x.ended ? `<button class="btn alt" data-do="ftReopen" data-id="${id}">${t("Open the test again")}</button>` : ""}<button class="btn danger" data-do="ftDel" data-id="${id}" data-title="${esc(x.title)}">${t("delete")}</button></div></div>`;
+    <div class="rowflex mt1">${!x.room ? "" : `<button class="btn" data-do="ftWatch" data-id="${id}">${t("Open the test room")}</button>`}<button class="btn alt" data-do="ftEdit" data-id="${id}">${t(edit ? "Close editing" : "Change the setup")}</button>${x.ended ? `<button class="btn alt" data-do="ftReopen" data-id="${id}">${t("Open the test again")}</button>` : ""}<button class="btn danger" data-do="ftDel" data-id="${id}" data-title="${esc(x.title)}">${t("delete")}</button></div></div>`;
   const people = `<div class="panel"><h2>${t("Who may enter")} (${x.students.length - no.length} / ${x.students.length})</h2><p class="hint">${esc(t("Only students with access can open the test area. They are told as soon as you give it."))}</p>${no.length ? `<p><button class="btn" data-do="ftAll" data-id="${id}" data-ids="${no.map(s => s.id).join(",")}">${esc(t("Give access to all {n} without it").replace("{n}", no.length))}</button></p>` : ""}`
     + (x.students.map(s => `<div class="cl"><div><b dir="auto">${esc(s.full_name)}</b> <bdi class="hint" dir="ltr">${esc(s.login_id || "")}</bdi>${s.access ? " " + ftTag(FT_ST[s.status]) : ""}${s.entered_at ? `<br><span class="hint">${esc(t("Entered"))} <bdi dir="ltr">${esc(fmtTime(s.entered_at).slice(11))}</bdi>${s.finished_at ? ` · ${esc(t("Finished"))} <bdi dir="ltr">${esc(fmtTime(s.finished_at).slice(11))}</bdi>` : ""} · ${esc(t("Left the page: {n}").replace("{n}", s.away_count))}${s.extra_min ? ` · +${s.extra_min} ${esc(t("minutes"))}` : ""}</span>` : ""}</div>${s.entered_at || s.status === "in" ? "" : `<button class="btn sm${s.access ? " danger" : ""}" data-do="ftOne" data-id="${id}" data-s="${s.id}" data-on="${s.access ? 0 : 1}">${t(s.access ? "Take access away" : "Give access")}</button>`}</div>`).join("") || `<p>${t("This batch has no students yet.")}</p>`) + `</div>`;
   const log = x.events.length ? `<div class="panel"><h2>${t("What happened in the test")}</h2><ul class="ft-log">${x.events.map(e => `<li class="${FT_WARN.includes(e.kind) ? "w" : ""}"><bdi dir="ltr">${esc(fmtTime(e.at).slice(11))}</bdi> ${ftEvent(e)}</li>`).join("")}</ul></div>` : "";
@@ -172,19 +172,19 @@ function ftPapers(j, ro) {   // ro (v0.8.90, All classes): the same list with no
   mount(ftLoadPages);
   const row = x => {
     const on = S.ftP === `${tid}:${x.id}`, one = [x], st = x.state, pages = x.files.length;
-    const fix = staff && (st === "submitted" || (st === "sent" && role === "admin") || (!st && T.phase === "over"));
+    const fix = staff && (st === "submitted" || (st === "sent" && role === "admin") || (!st && T.phase === "over" && x.status !== "in"));
     const open = !on ? "" : `<div class="ft-open">${x.note ? `<p class="msg warn">${esc(t("Sent back"))}: <span dir="auto">${esc(x.note)}</span></p>` : ""}${pages ? ftFiles(tid, x.files) : `<p class="hint">${t(T.uploads ? "No pages were handed in." : "This test has no scanned pages. Grade it from the form's answers.")}</p>`}
       ${fix ? `<div class="rowflex mt1"><button class="btn sm" data-do="ftAdd" data-id="${tid}" data-s="${x.id}">${t("Add a page for this student")}</button>${x.files.map((f, i) => `<button class="btn sm danger" data-do="ftRmPage" data-id="${tid}" data-f="${f.id}">${esc(t("Take away page {n}").replace("{n}", i + 1))}</button>`).join("")}</div>` : ""}
       ${edit && st === "released" ? `<div class="grid mt1"><label>${esc(t("Grade"))} (0–${T.max_points})<input id="ftg_${x.id}" type="number" inputmode="decimal" min="0" max="${T.max_points}" step="any" value="${x.grade ?? ""}"></label><label class="full">${t("feedback")}<textarea id="ftb_${x.id}" rows="3" maxlength="2000" dir="auto">${esc(x.feedback || "")}</textarea></label></div>` : grader && x.grade != null ? `<p class="mt1"><b>${esc(t("Grade"))}: ${x.grade} / ${T.max_points}</b>${x.graded_by ? ` <span class="hint">${esc(x.graded_by)}</span>` : ""}${x.feedback ? `<br><span class="pre" dir="auto">${esc(x.feedback)}</span>` : ""}</p>` : ""}
       <div class="rowflex mt1">${edit && st === "released" ? `<button class="btn alt" data-do="ftGrade" data-id="${tid}" data-s="${x.id}">${t("Save the grade")}</button>` : ""}${staff && st === "submitted" ? move("send", one, "Pages are fine: send to the admin") : ""}${role === "admin" && st === "sent" ? move("approve", one, "Approve for the teacher") + move("return", one, "Send back to the invigilator", "danger") : ""}${role === "admin" && st === "graded" ? move("publish", one, "Approve the grade") : ""}${role === "admin" && (st === "graded" || st === "published") ? move("return_grades", one, "Send back to the teacher", "danger") : ""}</div></div>`;
-    return `<div class="ft-pr${on ? " on" : ""}"><div class="cl"><div><b dir="auto">${esc(x.full_name)}</b> <bdi class="hint" dir="ltr">${esc(x.login_id || "")}</bdi><br>${st ? ftTag(FT_WK[st]) : tag(t(x.status === "in" ? "In the test" : "Did not take the test"))}${x.status === "removed" ? " " + ftTag(FT_ST.removed) : ""} ${st && T.uploads ? tag(t("Pages: {n}").replace("{n}", pages), pages ? "" : "bad") : ""} ${grader && x.grade != null ? tag(`${x.grade} / ${T.max_points}`, "ok") : ""}${x.note && !on ? " " + tag(t("Sent back"), "bad") : ""}</div>${st || fix ? `<button class="btn sm" data-do="ftSee" data-k="${tid}:${x.id}" aria-expanded="${on}">${t(on ? "Close" : edit && st === "released" ? "Open and grade" : "open")}</button>` : ""}</div>${open}</div>`;
+    return `<div class="ft-pr${on ? " on" : ""}"><div class="cl"><div><b dir="auto">${esc(x.full_name)}</b> <bdi class="hint" dir="ltr">${esc(x.login_id || "")}</bdi><br>${st ? ftTag(FT_WK[st]) : tag(t(x.status === "in" ? "In the test" : "Did not take the test"))}${x.status === "removed" ? " " + ftTag(FT_ST.removed) : ""} ${st && T.uploads ? tag(t("Pages: {n}").replace("{n}", pages), pages ? "" : "bad") : ""} ${st === "submitted" && x.checked ? tag(t("Checked in the test"), "ok") : ""} ${grader && x.grade != null ? tag(`${x.grade} / ${T.max_points}`, "ok") : ""}${x.note && !on ? " " + tag(t("Sent back"), "bad") : ""}</div>${st || fix ? `<button class="btn sm" data-do="ftSee" data-k="${tid}:${x.id}" aria-expanded="${on}">${t(on ? "Close" : edit && st === "released" ? "Open and grade" : "open")}</button>` : ""}</div>${open}</div>`;
   };
   return `<h2 class="mt1">${t("Test papers and grades")}</h2>${j.waiting ? `<p class="hint">${esc(t("Still being checked by the academy: {n}").replace("{n}", j.waiting))}</p>` : ""}${T.phase !== "over" && staff ? `<p class="hint">${t("Papers can be sent as soon as a student has handed in.")}</p>` : ""}${T.has_paper && !(role === "admin") ? `<p><button class="btn sm" data-do="ftPaper" data-id="${tid}">${t("View the question paper")}</button></p>` : ""}${bulk ? `<div class="rowflex">${bulk}</div>` : ""}${j.students.map(row).join("") || (j.waiting ? "" : `<p>${t("No papers yet.")}</p>`)}`;
 }
 async function ftInvigilate(x) {
   if (!x) return `${crumbFor(t("final_test"), {ft: null})}<div class="panel"><p>${t("empty")}</p></div>`;
   const work = x.phase === "early" ? null : await api(`/final-tests/${x.id}/papers`);
-  return `${crumbFor(x.title, {ft: null})}<h1 dir="auto">${esc(x.title)}</h1><div class="panel cl"><div>${ftMeta(x)}</div>${x.phase === "over" ? "" : `<button class="btn" data-do="ftWatch" data-id="${x.id}">${t("Open the test room")}</button>`}</div>${work ? `<div class="panel">${ftPapers(work)}</div>` : ""}<div class="panel"><h2>${t("Test rules")}</h2>${ftRules(x.rules || "")}</div>`;
+  return `${crumbFor(x.title, {ft: null})}<h1 dir="auto">${esc(x.title)}</h1><div class="panel cl"><div>${ftMeta(x)}</div>${!x.room ? "" : `<button class="btn" data-do="ftWatch" data-id="${x.id}">${t("Open the test room")}</button>`}</div>${work ? `<div class="panel">${ftPapers(work)}</div>` : ""}<div class="panel"><h2>${t("Test rules")}</h2>${ftRules(x.rules || "")}</div>`;
 }
 function ftResult(x) {
   const r = x.result || {files: []}, g = r.grade != null;
@@ -297,7 +297,7 @@ const FT = (() => {
   function room(o) {
     open("ft-stu", o.title, `<header class="ft-top"><div class="ft-ti"><b dir="auto">${esc(o.title)}</b><small class="ft-net">${t("Connecting…")}</small></div><div class="ft-clock" role="timer"><small></small><b>--:--</b></div></header>
       <div class="ft-say msg" role="alert" hidden></div>
-      <nav class="ft-tabs" hidden></nav><div class="ft-main"><div class="ft-wait" data-pane="wait"><p></p></div><div class="ft-paper" data-pane="paper" hidden><div class="ft-zoom"><button class="btn sm" data-ft="zoom" data-by="-1" aria-label="${esc(t("Smaller"))}">−</button><button class="btn sm" data-ft="zoom" data-by="1" aria-label="${esc(t("Larger"))}">+</button></div><div class="ft-sheet"></div></div><div class="ft-form" data-pane="form" hidden></div><div class="ft-up" data-pane="up" hidden></div>${o.cam === "off" ? "" : `<div class="ft-self"><video playsinline autoplay muted aria-label="${esc(t("Your camera"))}"></video><span>${t("Camera is off")}</span></div>`}</div>${chatHtml()}
+      <nav class="ft-tabs" hidden></nav><div class="ft-main"><div class="ft-wait" data-pane="wait"><p></p></div><div class="ft-paper" data-pane="paper" hidden><div class="ft-zoom"><button class="btn sm" data-ft="zoom" data-by="-1" aria-label="${esc(t("Smaller"))}">−</button><button class="btn sm" data-ft="zoom" data-by="1" aria-label="${esc(t("Larger"))}">+</button></div><div class="ft-sheet"></div></div><div class="ft-form" data-pane="form" hidden></div><div class="ft-up" data-pane="up" hidden></div><div class="ft-up" data-pane="done" hidden></div>${o.cam === "off" ? "" : `<div class="ft-self"><video playsinline autoplay muted aria-label="${esc(t("Your camera"))}"></video><span>${t("Camera is off")}</span></div>`}</div>${chatHtml()}
       <audio class="ft-voice" autoplay></audio>
       <footer class="ft-bot"><button class="btn sm" data-ft="hand" aria-pressed="false">✋ ${t("Raise hand")}</button><button class="btn sm" data-ft="chat">💬 ${t("Messages")} <span class="bdg ft-un" hidden></span></button>${o.cam === "off" ? "" : `<button class="btn sm" data-ft="cam" hidden>📷 ${t("Turn on camera")}</button>`}<button class="btn sm alt" data-ft="finish">${t("Finish")}</button></footer>`);
     const r = Object.assign(R, o, {peers: new Map(), snapUntil: 0, snapAt: 0, hand: false, blurAt: 0, warned: {}});
@@ -347,7 +347,7 @@ const FT = (() => {
       open("ft-check", title, `<div class="ft-card center"><h1>${esc(title)}</h1><p class="msg ${cls}">${esc(text)}</p><button class="btn big" data-ft="x">${t("Close")}</button></div>`); R.on = {x: leave};
     }
     // ---- v0.8.86: question paper, and handing in scanned pages
-    const PANES = {wait: "", paper: "Question paper", form: "Test form", up: "Hand in"};
+    const PANES = {wait: "", paper: "Question paper", form: "Test form", up: "Hand in", done: "Handed in"};
     function pane(name) { r.pane = name; r.el.querySelectorAll("[data-pane]").forEach(p => { p.hidden = p.dataset.pane !== name; }); r.el.querySelectorAll(".ft-tabs button").forEach(b => b.setAttribute("aria-pressed", b.dataset.p === name)); }
     function panes(list, first) {   // the parts this moment of the test has; the form is only hidden, never loaded again
       const key = list.join(); if (r.panes === key) return; r.panes = key;
@@ -364,10 +364,16 @@ const FT = (() => {
       const box = q(".ft-up"), key = files.map(f => f.id).join() + (r.upBusy || ""); r.pages = files.length;
       if (!box.firstChild) box.innerHTML = `<div class="ft-card"><h2>${t("Hand in your pages")}</h2><p>${t("Take a clear photo of every page, or choose scans (PDF). Put them in the right order.")}</p>
         <div class="rowflex">${coarse ? `<label class="btn big">📷 ${t("Take a photo")}<input type="file" accept="image/*" capture="environment" class="sr-only"></label>` : ""}<label class="btn big alt">📎 ${t("Choose photos or a PDF")}<input type="file" accept="image/*,application/pdf" multiple class="sr-only"></label></div>
-        <p class="ft-busy hint" role="status"></p><ol class="ft-list"></ol></div>`;
+        <p class="msg err ft-back" hidden></p><p class="ft-busy hint" role="status"></p><ol class="ft-list"></ol></div>`;
+      const bk = box.querySelector(".ft-back"), note = r.t && r.t.check === "back" ? r.t.check_note : ""; bk.hidden = !note; bk.textContent = note ? `${t("The invigilator sent your pages back")}: ${note}` : "";
       if (r.upKey === key) return; r.upKey = key;
       box.querySelector(".ft-list").innerHTML = files.map((f, i) => `<li>${r.thumb && r.thumb[f.id] ? `<img alt="" src="${r.thumb[f.id]}">` : `<span class="ft-doc">📄</span>`}<span><b>${esc(t("Page"))} ${i + 1}</b> ✓<br><small dir="auto">${esc(f.name || "")}</small></span><button class="btn sm danger" data-ft="unpage" data-f="${f.id}">${t("Remove")}</button></li>`).join("");
       box.querySelector(".ft-busy").textContent = r.upBusy || (files.length ? t("{n} uploaded. Check that every page is here, then press Hand in.").replace("{n}", files.length) : t("Nothing uploaded yet."));
+    }
+    // v0.8.92: handed in; the student waits here until the invigilator has looked at the pages, then Finish opens
+    function handed(j) {
+      const ok = j.check === "ok", key = j.check + j.files.length; if (r.doneKey === key) return; r.doneKey = key;
+      q("[data-pane=done]").innerHTML = `<div class="ft-card center" role="status"><h2>${t(ok ? "Your pages are checked" : "You have handed in")}</h2><p class="msg ${ok ? "ok" : "warn"}">${esc(t(ok ? "The invigilator has checked your pages. Press Finish." : "The invigilator is checking your pages. Stay on this page. You can press Finish when the check is done."))}</p><p class="hint">${esc(t("Pages: {n}").replace("{n}", j.files.length))}</p>${ok ? `<button class="btn big alt" data-ft="finish">${t("Finish")}</button>` : ""}</div>`;
     }
     async function put(list) {
       let done = 0; r.thumb = r.thumb || {};
@@ -391,7 +397,7 @@ const FT = (() => {
 
     function draw(j) {
       const was = r.phase; r.phase = j.phase;
-      const handing = j.phase === "handin" && j.uploads;
+      const handing = j.phase === "handin" && j.uploads, sent = handing && ["waiting", "ok"].includes(j.check);
       q(".ft-net").textContent = t(o.cam === "off" ? "Connected" : camOn() ? "Connected · camera on" : "Connected · camera is off");
       if (o.cam !== "off") { const on = camOn(); q("[data-ft=cam]").hidden = on; q(".ft-self").classList.toggle("off", !on); if (!on && r.hadCam && !handing) say(t(o.cam === "required" ? "Your camera is off. Turn it on now. The invigilator has been told." : "Your camera is off."), "err", 0); if (on && !r.hadCam) q(".ft-say").hidden = true; r.hadCam = on; q(".ft-self").hidden = handing && !on; }
       const w = q(".ft-wait p"), main = q(".ft-form");
@@ -402,11 +408,13 @@ const FT = (() => {
         if (j.embed) { main.innerHTML = ""; const f = document.createElement("iframe"); f.title = r.title; f.referrerPolicy = "no-referrer"; f.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"); f.src = j.url; main.appendChild(f); }
         else main.innerHTML = `<div class="ft-wait"><p>${esc(t("The test opens in a new tab. Keep this page open, and come back here to press Finish."))}</p><a class="btn big" target="_blank" rel="noopener noreferrer" href="${esc(safeUrl(j.url))}">${t("Open the test")}</a></div>`;
       } else if (!r.shown) w.textContent = t(!j.has_link && !j.has_paper ? "The test has started, but it is not here yet. Please wait: it appears by itself." : "Turn on your camera to see the test.");
-      if (handing) { if (!r.upBusy) { r.files = j.files; uploads(j.files); } panes(r.shown ? ["up", "form"] : ["up"], "up"); }
+      if (sent) { r.files = j.files; handed(j); panes(["done"]); if (j.check !== r.check) { q(".ft-say").hidden = true; if (j.check === "ok") say(t("The invigilator has checked your pages. Press Finish."), "ok", 0); } }
+      else if (handing) { if (j.check === "back" && r.check !== "back") { r.doneKey = null; say(`${t("The invigilator sent your pages back")}: ${j.check_note || ""}`, "err", 0); } if (!r.upBusy) { r.files = j.files; uploads(j.files); } panes(r.shown ? ["up", "form"] : ["up"], "up"); }
       else { const l = [...(["reading", "running"].includes(j.phase) && (j.paper || r.paperV) ? ["paper"] : []), ...(r.shown ? ["form"] : [])]; panes(l.length ? l : ["wait"], r.pane); if (j.phase === "handin" && !r.shown) w.textContent = t("The time is up. Stop writing."); }
-      const f = q("[data-ft=finish]"); f.hidden = j.phase === "reading"; f.textContent = t(handing ? "Hand in" : j.uploads && j.phase === "running" ? "Stop writing and hand in" : j.phase === "waiting" ? "Leave" : "Finish");
+      r.check = j.check;
+      const f = q(".ft-bot [data-ft=finish]"); f.hidden = j.phase === "reading"; f.disabled = sent && j.check !== "ok"; f.textContent = t(sent ? "Finish" : handing ? "Hand in" : j.uploads && j.phase === "running" ? "Stop writing and hand in" : j.phase === "waiting" ? "Leave" : "Finish");
       if (was === "reading" && j.phase === "running") say(t("The writing time starts now. You may write."), "ok", 15000);
-      if (was && was !== "handin" && handing) say(t("Stop writing now. Take a photo or scan of every page and upload them here."), "err", 0);
+      if (was && was !== "handin" && handing && !sent) say(t("Stop writing now. Take a photo or scan of every page and upload them here."), "err", 0);
     }
     const who = m => (m.teacher ? m.teacher + " · " : "") + t((m.teacher ? "Teacher" : "Invigilator") + (m.student_id ? "" : ", to everyone"));   // v0.8.91: a student sees which teacher writes
     r.failed = x => { q(".ft-net").textContent = t("No connection. Trying again…"); };
@@ -433,6 +441,7 @@ const FT = (() => {
     every(1000, () => { if (r.t && away() !== !!r.wasAway) r.poke(); });
     every(500, () => {
       if (!r.t) return; const k = r.t, n = now(), c = q(".ft-clock"), lab = c.querySelector("small"), b = c.querySelector("b");
+      if (k.phase === "handin" && ["waiting", "ok"].includes(k.check)) { lab.textContent = t("Handed in"); b.textContent = "✓"; c.classList.remove("low"); return; }   // their time no longer runs
       const at = n < k.starts_at * 1000 ? ["Starts in", k.starts_at] : n < k.writes_at * 1000 && n < k.ends_at * 1000 ? ["Reading time. Writing starts in", k.writes_at] : n < k.ends_at * 1000 ? ["Time remaining", k.ends_at] : [k.uploads ? "Upload your pages. Closes in" : "Press Submit now. Closes in", k.closes_at], left = at[1] * 1000 - n;
       lab.textContent = t(at[0]); b.textContent = ftLeft(left); c.classList.toggle("low", at[1] !== k.starts_at && at[1] !== k.writes_at && left < 300000);
       if (left <= 0 && r.edge !== at[1]) { r.edge = at[1]; r.poke(); }   // start, end or close reached: ask the server at once
@@ -452,12 +461,16 @@ const FT = (() => {
           if (!await ui.confirm(t("Stop writing now? You then have {n} minutes to upload your pages, and you cannot see the question paper again.").replace("{n}", Math.round((r.t.closes_at - r.t.ends_at) / 60)), {okText: t("Stop writing")}) || !r.live) return;
           await api(base + "/stop-writing", "POST", {client: r.client}); return r.poke();
         }
+        if (up && r.phase === "handin" && r.t.check === "ok") {
+          await api(base + "/finish", "POST", {client: r.client}); if (!r.live) return;
+          return end(t("You have finished"), t("Thank you. Your pages have been handed in. You can close this page."), "ok");
+        }
         if (up && r.phase === "handin") {
+          if (r.t.check === "waiting") return;
           if (r.upBusy) return say(t("Wait until the upload is finished."), "warn");
           const n = (r.files || []).length;
-          if (!await ui.confirm(t(n ? "Hand in now? Files uploaded: {n}. Check that every page is there and easy to read. After this you cannot change them." : "You have not uploaded any page. Hand in without pages?").replace("{n}", n), {okText: t("Hand in"), danger: !n}) || !r.live) return;
-          await api(base + "/finish", "POST", {client: r.client}); if (!r.live) return;
-          return end(t("Handed in"), t("Thank you. Your pages have been handed in. You can close this page."), "ok");
+          if (!await ui.confirm(t(n ? "Hand in now? Files uploaded: {n}. Check that every page is there and easy to read. The invigilator then checks them." : "You have not uploaded any page. Hand in without pages?").replace("{n}", n), {okText: t("Hand in"), danger: !n}) || !r.live) return;
+          await api(base + "/hand-in", "POST", {client: r.client}); if (r.live) r.poke(); return;
         }
         if (!await ui.confirm(t(early ? "Leave the test area? You can come back before the test starts." : "Did you press Submit in the test? After you finish here you cannot go back in."), {okText: t(early ? "Leave" : "Yes, finish"), title: t("Finish")}) || !r.live) return;
         const x = await api(base + "/finish", "POST", {client: r.client}); if (!r.live) return;
@@ -518,8 +531,8 @@ const FT = (() => {
       e("video").hidden = !live; e("img").hidden = !still;
       e(".ft-no").textContent = live || still ? "" : t(!s.online ? "No connection" : r.t.camera === "off" ? "Camera not used" : !s.cam ? "Camera is off" : "Connecting to the camera…");
       e(".ft-badge").textContent = live ? "● " + t("Live") : still ? t("Still picture") : ""; e(".ft-badge").classList.toggle("on", live);
-      e(".ft-fl").innerHTML = (s.hand ? `<button class="tag warn ft-hand" data-ft="handdown" data-s="${s.id}">✋ ${t("Hand up")}</button> ` : "") + (s.away ? tag(t("Left the page"), "bad") + " " : "") + (s.away_count ? `<span class="tag" title="${esc(t("Times the student left the test page"))}">↗ ${s.away_count}</span> ` : "") + (s.extra_min + s.handin_extra ? tag("+" + (s.extra_min + s.handin_extra)) : "") + (r.t.uploads && s.stage === "handin" ? " " + tag(`${t("Handing in")}: ${t("Pages: {n}").replace("{n}", s.pages)}`, "ok") : "");
-      k.el.classList.toggle("alert", !!(s.away || !s.online || (r.t.camera === "required" && !s.cam && !(r.t.uploads && s.stage === "handin")))); k.el.classList.toggle("hand", s.hand);
+      e(".ft-fl").innerHTML = (s.check_state === "waiting" ? (run ? `<button class="btn sm alt ft-chk" data-ft="pages" data-s="${s.id}">📄 ${esc(t("Check the pages ({n})").replace("{n}", s.pages))}</button> ` : tag(t("Handed in, being checked"), "warn") + " ") : s.check_state === "ok" ? tag("✓ " + t("Checked, may finish"), "ok") + " " : s.check_state === "back" ? tag(t("Sent back"), "bad") + " " : "") + (s.hand ? `<button class="tag warn ft-hand" data-ft="handdown" data-s="${s.id}">✋ ${t("Hand up")}</button> ` : "") + (s.away ? tag(t("Left the page"), "bad") + " " : "") + (s.away_count ? `<span class="tag" title="${esc(t("Times the student left the test page"))}">↗ ${s.away_count}</span> ` : "") + (s.extra_min + s.handin_extra ? tag("+" + (s.extra_min + s.handin_extra)) : "") + (r.t.uploads && s.stage === "handin" && !["waiting", "ok"].includes(s.check_state) ? " " + tag(`${t("Handing in")}: ${t("Pages: {n}").replace("{n}", s.pages)}`, "ok") : "");
+      k.el.classList.toggle("alert", !!(s.away || !s.online || (r.t.camera === "required" && !s.cam && !(r.t.uploads && s.stage === "handin")))); k.el.classList.toggle("hand", s.hand || s.check_state === "waiting"); k.el.classList.toggle("chk", s.check_state === "waiting");
       e("[data-ft=hear]").hidden = !live || !s.mic; e("[data-ft=say1]").hidden = !live;
     }
     async function still(k) {
@@ -539,7 +552,7 @@ const FT = (() => {
       if (r.rest !== html) { r.rest = html; q(".ft-rest").innerHTML = html ? `<h2>${t("Not in the test area")}</h2>${html}` : ""; }
       const to = $("#ft_to"), opts = j.students.map(s => s.id + s.full_name).join(); if (r.opts !== opts) { r.opts = opts; const v = to.value; to.innerHTML = `<option value="">${t("To everyone")}</option>` + j.students.map(s => `<option value="${s.id}">${esc(s.full_name)}</option>`).join(""); to.value = v; }
       j.events.forEach(e => { r.lastEvent = Math.max(r.lastEvent, e.id); q(".ft-log").insertAdjacentHTML("afterbegin", `<li class="${FT_WARN.includes(e.kind) ? "w" : ""}"><bdi dir="ltr">${esc(fmtTime(e.at).slice(11))}</bdi> ${ftEvent(e)}</li>`); });
-      const w = r.primed && j.events.filter(e => FT_WARN.includes(e.kind) || e.kind === "hand").pop(); if (w) { const x = document.createElement("i"); x.innerHTML = ftEvent(w); say(x.textContent, w.kind === "hand" ? "warn" : "err", 10000); }
+      const w = r.primed && j.events.filter(e => FT_WARN.includes(e.kind) || e.kind === "hand" || e.kind === "handed_in").pop(); if (w) { const x = document.createElement("i"); x.innerHTML = ftEvent(w); say(x.textContent, ["hand", "handed_in"].includes(w.kind) ? "warn" : "err", 10000); }
       const nm = j.messages.filter(m => !m.from_staff).pop(); if (nm && r.primed && q(".ft-chat").hidden) say(`${nm.student || ""}: ${nm.body}`, "warn", 12000);
       addMsgs(j.messages, m => ({me: !!m.from_staff, who: m.from_staff ? `${m.author || t("Invigilator")} → ${m.student || t("everyone")}` : m.student || ""}));
       r.primed = true;
@@ -551,8 +564,8 @@ const FT = (() => {
     let first = j0;
     loop(async () => { const j = first || await api(`${base}/monitor?peer=${encodeURIComponent(peer)}&after=${r.after || 0}&after_event=${r.lastEvent}`); first = null; if (r.live) await show(j); },
       () => [...r.tiles.values()].some(k => k.state === "ask" && Date.now() - k.askAt < 12000) ? 1200 : 3000);
-    every(500, () => { if (!r.t) return; const k = r.t, n = now(), c = q(".ft-clock"), at = n < k.starts_at * 1000 ? ["Starts in", k.starts_at] : n < k.writes_at * 1000 && n < k.ends_at * 1000 ? ["Reading time. Writing starts in", k.writes_at] : n < k.ends_at * 1000 ? ["Time remaining", k.ends_at] : n < k.closes_at * 1000 ? ["Handing in. Closes in", k.closes_at] : ["The test is over", 0];
-      c.querySelector("small").textContent = t(at[0]); c.querySelector("b").textContent = at[1] ? ftLeft(at[1] * 1000 - n) : "00:00"; c.classList.toggle("low", at[1] === k.ends_at && k.ends_at * 1000 - n < 300000); });
+    every(500, () => { if (!r.t) return; const k = r.t, n = now(), c = q(".ft-clock"), at = n < k.starts_at * 1000 ? ["Starts in", k.starts_at] : n < k.writes_at * 1000 && n < k.ends_at * 1000 ? ["Reading time. Writing starts in", k.writes_at] : n < k.ends_at * 1000 ? ["Time remaining", k.ends_at] : n < k.closes_at * 1000 ? ["Handing in. Closes in", k.closes_at] : r.tiles.size ? ["Waiting for your check", 0] : ["The test is over", 0];
+      c.querySelector("small").textContent = t(at[0]); c.querySelector("b").textContent = at[1] ? ftLeft(at[1] * 1000 - n) : r.tiles.size ? r.tiles.size : "00:00"; c.classList.toggle("low", at[1] === k.ends_at && k.ends_at * 1000 - n < 300000); });
     listen(window, "beforeunload", e => { if (r.t && ["reading", "running", "handin"].includes(r.t.phase)) { e.preventDefault(); e.returnValue = ""; } });
     const nameOf = d => (r.tiles.get(+d.s) || {s: {}}).s.full_name || "";
     async function talk(who) {
@@ -565,7 +578,20 @@ const FT = (() => {
     }
     const addTime = async (title, url, body) => { const v = await ui.form(title, [{id: "m", label: t("Minutes to add"), type: "number", required: true, min: 1, max: 120, value: 5}], {okText: t("Add time")}); if (!v || !r.live) return; await api(url, "POST", {...body, minutes: +v.m}); r.poke(); };
     q(".ft-cf").onsubmit = async e => { e.preventDefault(); const v = val("ft_msg"); if (!v) return; try { await api(base + "/messages", "POST", {body: v, student_id: +$("#ft_to").value || null}); if (r.live) { $("#ft_msg").value = ""; r.poke(); } } catch (x) { if (r.live) say(x.message, "err"); } };
-    r.on = {chat: toggleChat, talk: () => talk("all"), say1: d => talk(+d.s),
+    // v0.8.92: the pages of a student who has handed in and waits
+    async function pages(sid) {
+      const s = (r.tiles.get(sid) || {}).s; if (!s) return;
+      const list = ((await api(base + "/papers")).students.find(x => x.id === sid) || {files: []}).files; if (!r.live) return;
+      const el = document.createElement("dialog"); el.className = "ft-dlg"; el.setAttribute("aria-label", s.full_name);
+      el.innerHTML = `<div class="ft-ch"><h2 dir="auto">${esc(s.full_name)}</h2><button class="btn" data-a="x">${t("Close")}</button></div><p class="hint">${t("Check that every page is there and easy to read.")}</p><div class="rowflex ft-chkb"><button class="btn alt" data-a="ok">✓ ${t("OK, the student may finish")}</button><button class="btn danger" data-a="back">${t("Send back to the student")}</button></div><p class="msg err" role="alert" hidden></p>${list.length ? `<div class="ft-pages mt1">${list.map((f, i) => `<figure><figcaption>${esc(t("Page"))} ${i + 1} · <bdi>${esc(f.name || "")}</bdi></figcaption><div class="ft-sheet"><p class="hint">${t("Opening…")}</p></div></figure>`).join("")}</div>` : `<p class="msg warn">${t("No pages were handed in.")}</p>`}`;
+      document.body.appendChild(el); const shut = () => el.remove(); r.stop.push(shut); el.onclose = shut; el.showModal();
+      const act = async (b, body) => { busy(b, true); try { await api(`${base}/students/${sid}/action`, "POST", body); el.close(); if (r.live) r.poke(); } catch (x) { busy(b, false); const m = el.querySelector("[role=alert]"); m.textContent = x.message; m.hidden = false; } };
+      el.querySelector("[data-a=x]").onclick = () => el.close();
+      el.querySelector("[data-a=ok]").onclick = e => act(e.currentTarget, {action: "pages_ok"});
+      el.querySelector("[data-a=back]").onclick = async e => { const b = e.currentTarget, why = await ui.ask(t("Send back to the student"), {label: t("What should the student do? For example: page 2 is not clear, take it again."), required: true, okText: t("Send back")}); if (why && el.isConnected) await act(b, {action: "pages_back", reason: why}); };
+      for (const [i, f] of list.entries()) { const z = el.querySelectorAll(".ft-sheet")[i]; try { const b = await ftBlob(`${base}/files/${f.id}`); if (!el.isConnected) return; z.innerHTML = ""; await ftDraw(z, b); } catch (x) { if (el.isConnected) z.innerHTML = `<p class="msg err">${esc(x.message)}</p>`; } }
+    }
+    r.on = {chat: toggleChat, talk: () => talk("all"), pages: d => { pages(+d.s).catch(x => { if (r.live) say(x.message, "err"); }); }, say1: d => talk(+d.s),
       x: async () => { if (r.t && ["reading", "running"].includes(r.t.phase) && !await ui.confirm(t("Leave while the test is running? Students stay in the test, but you no longer see them."), {okText: t("Leave the room")})) return; leave(); },
       end: async () => { if (!await ui.confirm(t("End the test for everyone now? Students get {n} minutes to hand in.").replace("{n}", r.t.handin_min), {danger: true, okText: t("End the test")}) || !r.live) return; await api(base + "/end", "POST"); r.poke(); },
       time: () => addTime(t("Add time for everyone"), base + "/add-time", {}), time1: d => addTime(`${t("Add time")}: ${nameOf(d)}`, `${base}/students/${d.s}/action`, {action: "add_time"}),

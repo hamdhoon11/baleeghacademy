@@ -105,7 +105,7 @@ class V0885(unittest.TestCase):
         self.no(409, "post", self.u + "/access", {"student_ids": [self.s1], "on": False}); self.assertEqual(self.ok("post", self.u + "/access", {"student_ids": [self.s2], "on": False})["changed"], 1)
 
     def test_05_the_room_sees_what_happens(self):
-        self.new(); self.access(self.s1, self.s2); self.at(14, 0); self.enter()
+        self.new(uploads=False); self.access(self.s1, self.s2); self.at(14, 0); self.enter()
         self.beat(); self.beat(away=True); self.beat(away=True); self.beat(hand=True); self.beat(cam=False)
         m = self.ok("get", self.u + "/monitor", h=self.I); s = m["students"][0]
         self.assertEqual((s["online"], s["away_count"], s["hand"], s["cam"], m["students"][1]["status"]), (True, 1, True, False, "allowed"))
@@ -144,7 +144,7 @@ class V0885(unittest.TestCase):
         self.at(16, 0); self.ok("get", "/api/final-tests"); self.no(404, "get", f, h=self.I)
 
     def test_07_removing_people_and_the_test(self):
-        self.new(); self.access(self.s1, self.s2); self.at(14, 0); self.enter(); self.beat(); self.ok("post", self.u + "/messages", {"body": "Hi", "student_id": self.s1}, self.I)
+        self.new(uploads=False); self.access(self.s1, self.s2); self.at(14, 0); self.enter(); self.beat(); self.ok("post", self.u + "/messages", {"body": "Hi", "student_id": self.s1}, self.I)
         self.ok("post", self.u + "/finish", {"client": CL}, self.S1)
         for uid in (self.s1, self.i1): self.ok("delete", f"/api/users/{uid}", {"password": "AdminPass123"})
         self.assertEqual([s["id"] for s in self.ok("get", self.u)["students"]], [self.s2]); self.no(409, "delete", f"/api/batches/{self.b1}")
