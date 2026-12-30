@@ -162,7 +162,7 @@ def register(app, c, now, setting):
     @auth("admin", "teacher", "student", "invigilator", perm={"admin": AREA, "teacher": "classroom"})
     def ft_list():
         u, w, a = g.user, [], []
-        if u["role"] == "teacher":
+        if u["role"] == "teacher" and not (request.args.get("batch_id", type=int) and app.extensions["reads_all"]()):   # v0.8.90: any one batch, to look at
             ids = sorted(app.extensions["teacher_batches"](u["id"])) or [0]
             w.append(f"t.batch_id IN ({','.join('?' * len(ids))})"); a += ids
         elif u["role"] == "student":
@@ -270,7 +270,7 @@ def register(app, c, now, setting):
     @auth("admin", "teacher", perm={"admin": AREA, "teacher": "classroom"})
     def ft_get(tid):
         T, adm = test(tid), g.user["role"] == "admin"
-        if not T or not (adm or T["batch_id"] in app.extensions["teacher_batches"](g.user["id"])): return err("Final test not found", 404)
+        if not T or not (adm or T["batch_id"] in app.extensions["teacher_batches"](g.user["id"]) or app.extensions["reads_all"]()): return err("Final test not found", 404)
         close_out(T)
         x = card(T)
         people = rows("SELECT u.id,u.full_name,u.login_id,s.status,s.granted_at,s.entered_at,s.finished_at,s.away_count,s.extra_min,(s.student_id IS NOT NULL) AS access FROM users u "

@@ -339,12 +339,12 @@ async function srPapers() {
   const n = j.counts, all = n.submitted + n.changes + n.approved;
   const sopts = [["", `${t("All")} (${all})`], ["submitted", `${t("To review")} (${n.submitted})`], ["changes", `${t("Needs changes")} (${n.changes})`], ["approved", `${t("Approved")} (${n.approved})`]];
   const filt = `<form id="tp_f" class="row"><label>${esc(t("status"))}<select id="tp_s">${sopts.map(([k, l]) => `<option value="${k}" ${TP.status === k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`
-    + (j.can_review ? `<label>${esc(t("Teacher"))}<select id="tp_t"><option value="">${esc(t("All teachers"))}</option>${j.teachers.map(x => `<option value="${x.id}" ${String(x.id) === TP.teacher ? "selected" : ""}>${esc(x.full_name)}</option>`).join("")}</select></label>` : "")
+    + (j.sees_all ? `<label>${esc(t("Teacher"))}<select id="tp_t"><option value="">${esc(t("All teachers"))}</option>${j.teachers.map(x => `<option value="${x.id}" ${String(x.id) === TP.teacher ? "selected" : ""}>${esc(x.full_name)}</option>`).join("")}</select></label>` : "")
     + `<label>${esc(t("search"))}<input id="tp_q" value="${esc(TP.q)}" placeholder="${esc(t("Title"))}"></label><button class="btn alt">${esc(t("Show"))}</button></form>`;
   const row = p => `<div class="cl"><div><b>${esc(p.title)}</b> ${tpStatus(p)} ${p.version > 1 ? tag(t("Version {n}").replace("{n}", p.version)) : ""}`
-    + `<br><span class="hint">${j.can_review ? esc(p.teacher_name || t("Removed person")) + " · " : ""}${tpBatch(p) ? tpBatch(p) + " · " : ""}${p.test_date ? esc(t("Test on {d}").replace("{d}", p.test_date)) + " · " : ""}${srTime(p.updated_at || p.created_at)}${p.comments ? " · " + esc(t("{n} comments").replace("{n}", p.comments)) : ""}</span></div>`
+    + `<br><span class="hint">${j.sees_all ? esc(p.teacher_name || t("Removed person")) + " · " : ""}${tpBatch(p) ? tpBatch(p) + " · " : ""}${p.test_date ? esc(t("Test on {d}").replace("{d}", p.test_date)) + " · " : ""}${srTime(p.updated_at || p.created_at)}${p.comments ? " · " + esc(t("{n} comments").replace("{n}", p.comments)) : ""}</span></div>`
     + `<button type="button" class="btn sm${p.status === "submitted" && j.can_review && !p.mine ? "" : " alt"}" data-do="tpOpen" data-id="${p.id}">${esc(t(p.status === "submitted" && j.can_review && !p.mine ? "Review" : "open"))}</button></div>`;
-  const who = j.can_review ? t("tp_hint_review") : t("tp_hint_teacher");
+  const who = j.can_review ? t("tp_hint_review") : j.sees_all ? t("tp_hint_watch") : t("tp_hint_teacher");
   return `<div class="panel"><p class="hint">${esc(who)}${j.no_head ? " " + esc(t("tp_no_head")) : ""}</p><p><button type="button" class="btn" data-do="tpAdd">${esc(t("Upload a test paper"))}</button></p>${filt}</div>`
     + `<div class="panel">${j.papers.map(row).join("") || `<p>${esc(t(all ? "No papers match these filters." : "No test papers yet."))}</p>`}</div>`;
 }
@@ -373,7 +373,7 @@ async function tpDetail(id) {
   const acts = [p.can_upload ? `<button type="button" class="btn${p.status === "changes" ? "" : " alt"}" data-do="tpVersion">${esc(t("Upload corrected version"))}</button>` : "",
     p.can_edit ? `<button type="button" class="btn alt" data-do="tpEdit">${esc(t("edit"))}</button>` : "",
     p.can_delete ? `<button type="button" class="btn danger" data-do="tpDel">${esc(t("delete"))}</button>` : ""].join("");
-  const box = `<form id="tp_c" class="srf"><label for="tp_ct">${esc(t(p.can_decide ? "Your review" : "Comment"))}</label><textarea id="tp_ct" rows="3" maxlength="4000" dir="auto" placeholder="${esc(t(p.can_decide ? "tp_review_ph" : "tp_reply_ph"))}"></textarea>`
+  const box = `<form id="tp_c" class="srf"><label for="tp_ct">${esc(t(p.can_decide ? "Your review" : "Comment"))}</label><textarea id="tp_ct" rows="3" maxlength="4000" dir="auto" placeholder="${esc(t(p.can_decide ? "tp_review_ph" : p.mine ? "tp_reply_ph" : "Write a comment"))}"></textarea>`
     + `<div class="rowflex">${p.can_decide ? `<button type="button" class="btn" data-dec="approved">${esc(t("Approve"))}</button><button type="button" class="btn danger" data-dec="changes">${esc(t("Needs changes"))}</button>` : ""}<button type="button" class="btn alt" data-dec="">${esc(t(p.can_decide ? "Comment only" : "Send comment"))}</button></div>`
     + (p.mine && !p.can_decide && p.status !== "approved" ? `<p class="hint m0">${esc(t("tp_own_hint"))}</p>` : "") + `</form>`;
   return `<p><button type="button" class="btn sm alt" data-do="tpBack">← ${esc(t("All test papers"))}</button></p>`

@@ -1,6 +1,7 @@
 """v0.8.73: Teachers' room -> Test papers. A teacher uploads a test paper they prepared; a head teacher reviews it and comments.
 
-Who sees a paper: the teacher who uploaded it, every head teacher and the admins of the Teachers' room. Nobody else: another teacher gets
+Who sees a paper: the teacher who uploaded it, every head teacher, the admins of the Teachers' room and (v0.8.90) a teacher with the
+"all_classes" permission, who reads and comments but does not approve. Nobody else: another teacher gets
 "not found" for the paper, its files and its comments, and never sees it in the list. Students never reach any route here.
 
 The steps:
@@ -47,6 +48,13 @@ def register(app, c, save, rm, send):
     def reviewer():
         return g.user["role"] == "admin" or is_head(g.user["id"])
 
+    def watcher(u):
+        """v0.8.90: a teacher who may read every paper and comment on it (the "all_classes" area). Approving stays with head teachers and admins."""
+        return u["role"] == "teacher" and c.has_perm(u, "all_classes")
+
+    def sees_all():
+        return reviewer() or watcher(g.user)
+
     def heads():
         return [r["id"] for r in rows("SELECT u.id,u.role,u.permissions FROM users u JOIN teachers t ON t.user_id=u.id "
                                       "WHERE u.role='teacher' AND u.is_active=1 AND t.is_head=1") if c.has_perm(r, AREA)]
@@ -63,7 +71,7 @@ def register(app, c, save, rm, send):
         """The paper when this person may see it, else None (the caller answers 404: a paper someone may not see does not exist for them)."""
         p = one("SELECT * FROM test_papers WHERE id=?", (pid,))
         if not p: return None
-        if p["teacher_id"] == g.user["id"] or reviewer(): return p
+        if p["teacher_id"] == g.user["id"] or sees_all(): return p
         return None
 
     def fields(d, creating):
@@ -105,7 +113,7 @@ def register(app, c, save, rm, send):
     @app.get("/api/staff/papers")
     @ROOM
     def tp_list():
-        rv, me = reviewer(), g.user["id"]
+        rv, me = sees_all(), g.user["id"]
         w, a = ([], []) if rv else (["p.teacher_id=?"], [me])
         if request.args.get("teacher_id", "").isdigit() and rv: w.append("p.teacher_id=?"); a.append(int(request.args["teacher_id"]))
         q = (request.args.get("q") or "").strip()[:80]
@@ -116,7 +124,7 @@ def register(app, c, save, rm, send):
         st = request.args.get("status") or ""
         shown = [p for p in base if not st or p["status"] == st]
         teachers = rows("SELECT DISTINCT u.id,u.full_name FROM test_papers p JOIN users u ON u.id=p.teacher_id ORDER BY u.full_name") if rv else []
-        return jsonify(papers=[shape(p) for p in shown], counts=counts, can_review=rv, is_admin=g.user["role"] == "admin",
+        return jsonify(papers=[shape(p) for p in shown], counts=counts, can_review=reviewer(), sees_all=rv, is_admin=g.user["role"] == "admin",
                        teachers=[dict(t) for t in teachers], no_head=not heads())
 
     @app.post("/api/staff/papers")
@@ -244,7 +252,9 @@ def register(app, c, save, rm, send):
             c.notify([p["teacher_id"]], "test_paper", title[:120], f"{g.user['full_name']}: {text}" if text else g.user["full_name"], f"staff_room:{pid}")
         else:          # the teacher replied: tell whoever reviewed it, or the head teachers
             tell = [p["reviewed_by"]] if p["reviewed_by"] else reviewers_to_tell(g.user["id"])
-            c.notify([i for i in tell if i != g.user["id"]], "test_paper", f"Reply on test paper: {p['title']}"[:120], f"{g.user['full_name']}: {text}", f"staff_room:{pid}")
+            tell += [u["id"] for u in rows("SELECT id,role,permissions FROM users WHERE is_active=1 AND id IN (SELECT user_id FROM test_paper_comments WHERE paper_id=?)", (pid,))
+                     if watcher(u) and c.has_perm(u, AREA)]   # v0.8.90: they commented on it, so they get the answer
+            c.notify({i for i in tell if i != g.user["id"]}, "test_paper", f"Reply on test paper: {p['title']}"[:120], f"{g.user['full_name']}: {text}", f"staff_room:{pid}")
         db().commit()
         return jsonify(ok=True, status=decision or p["status"]), 201
 

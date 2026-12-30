@@ -649,3 +649,6 @@
 
 ## Done: v0.8.89 (see CHANGES-v0.8.89.md)
 - results.py: results per course (course_result_parts, courses.pass_mark, assignments.result_part, final_results). Setup in Courses -> Edit; results in Classroom -> Gradebook and Progress. Tests: test_v0889.py, e2e_v0889.py.
+
+## Done: v0.8.90 (see CHANGES-v0.8.90.md)
+- Teacher opt-in area/tab `all_classes`: learning.reads_all() (GET only) lets manage(), viewable(), my_batches(batch_id) reach every batch; teacher_batches() is unchanged. views.all_classes passes `ro: true` to the CT.* screens. testpapers.watcher() reads and comments. Tests: test_v0890.py, e2e_v0890.py.

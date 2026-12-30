@@ -59,7 +59,7 @@ def register(app, c, ft):
     HANDS = auth("admin", "invigilator", "student", perm={"admin": ft.AREA})
     NF = ("Final test not found", 404)
 
-    def teaches(T): return T["batch_id"] in app.extensions["teacher_batches"](g.user["id"])
+    def teaches(T): return T["batch_id"] in app.extensions["teacher_batches"](g.user["id"]) or app.extensions["reads_all"]()   # v0.8.90: reading only
 
     def reach(tid):
         """The test for an admin, its invigilator or its teacher, else None."""

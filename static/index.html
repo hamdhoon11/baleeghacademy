@@ -642,6 +642,7 @@ const IC = {
   courses: '<path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/>',
   batches: '<path d="m12 2 10 5-10 5L2 7z"/><path d="m2 12 10 5 10-5"/><path d="m2 17 10 5 10-5"/>',
   classroom: '<path d="M3 4h18"/><path d="M5 4v10h14V4"/><path d="M12 14v4"/><path d="M8 20h8"/>',
+  all_classes: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',   // v0.8.90
   final_test: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6M12 2v3"/>',   // v0.8.85
   meeting_room: '<circle cx="8" cy="8" r="3"/><circle cx="16" cy="8" r="3"/><path d="M2 20v-1a5 5 0 0 1 5-5h2a5 5 0 0 1 3 1 5 5 0 0 1 3-1h2a5 5 0 0 1 5 5v1"/>',   // v0.8.87
   tutorials: '<circle cx="12" cy="12" r="10"/><path d="m10 8 6 4-6 4z"/>',
@@ -690,11 +691,11 @@ const store = {   // localStorage can be off or full; navigation must still work
 const navClosed = () => { try { return JSON.parse(store.get("navClosed:" + S.user.id) || "[]"); } catch (_) { return []; } };
 
 // ---- Session 9: navigation state. go(patch) changes S and adds a browser history entry, so Back closes a detail screen before it leaves the tab. ----
-const NAV_KEYS = ["view", "eu", "em", "ec", "eb", "si", "ti", "aid", "sel", "ofc", "src", "ft"];   // ofc: the open Office chat (v0.8.71); src: the Teachers' room chat open full screen on a phone (v0.8.74)
+const NAV_KEYS = ["view", "eu", "em", "ec", "eb", "si", "ti", "aid", "sel", "ofc", "src", "ft", "ac"];   // ac: the class open in All classes (v0.8.90); ofc: the open Office chat (v0.8.71); src: the Teachers' room chat open full screen on a phone (v0.8.74)
 // the S key that holds the open detail screen of each tab (student or teacher record, an editor, an open assignment, an application being reviewed)
-const DETAIL_KEY = {people: "eu", enrollments: "em", courses: "ec", batches: "eb", student_information: "si", teacher_information: "ti", assignments: "aid", classroom: "aid", admissions: "sel", office: "ofc", staff_room: "src", final_test: "ft"};
+const DETAIL_KEY = {people: "eu", enrollments: "em", courses: "ec", batches: "eb", student_information: "si", teacher_information: "ti", assignments: "aid", classroom: "aid", admissions: "sel", office: "ofc", staff_room: "src", final_test: "ft", all_classes: "ac"};
 // Session 1: what a tab click clears (S.sb, the chosen course, stays)
-const TAB_RESET = {eu: null, em: null, ec: null, eb: null, si: null, ti: null, aid: null, sel: null, ofc: null, src: null, ft: null, result: null, tmp: null};
+const TAB_RESET = {eu: null, em: null, ec: null, eb: null, si: null, ti: null, aid: null, sel: null, ofc: null, src: null, ft: null, ac: null, result: null, tmp: null};
 const navState = () => Object.fromEntries(NAV_KEYS.map(k => [k, S[k] ?? null]));
 const detailOpen = () => { const k = DETAIL_KEY[S.view]; return !!(k && S[k]); };
 function go(patch = {}, {replace = false} = {}) {

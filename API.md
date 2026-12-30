@@ -522,3 +522,11 @@ Notification links: `office:c<conversation id>`, `office:t<task id>`. A pop-up o
 | POST | `/api/results/<batch>/publish`, `/withdraw` | admin, classroom | keeps a copy of the final results / deletes it |
 
 `GET /api/my/grades` and the `progress` of `GET /api/student-information/<id>` have `result` (null without a setup). `PATCH /api/assignments/<id>` takes `kind`.
+
+## v0.8.90: All classes (teacher permission `all_classes`, opt-in)
+
+| Method | Path | Who | What |
+|---|---|---|---|
+| GET | `/api/all-classes` | teacher with `all_classes` and `classroom` | every batch with its teacher, times, number of students, `mine` |
+
+With `all_classes` a teacher may also GET the class routes of any batch (attendance, assignments and answers, gradebook, results, materials, outlines, recordings, timetable, tutorials, final tests) by its `batch_id` or item id; any other method on a batch that is not theirs answers 403 or 404. Lists without a `batch_id` stay their own batches. `GET /api/staff/papers` has `sees_all`; such a teacher reads and comments on every paper, a `decision` answers 403.

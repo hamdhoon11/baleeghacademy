@@ -2,7 +2,7 @@
 
 Registered from app.create_app(). All access rules are enforced here on the server:
   admin   -> everything
-  teacher -> only batches where batches.teacher_id = their user id
+  teacher -> only batches where batches.teacher_id = their user id; with the "all_classes" permission they may also LOOK AT every other batch
   student -> only batches they are actively enrolled in (or completed), and only their own submissions/grades/attendance
 Times are Maldives time (UTC+5, no daylight saving).
 """
@@ -105,9 +105,16 @@ def register(app, c):
 
     def sub_day_error(bid, day):
         """None for admins, the batch's own teacher, or a substitute inside their dates; else a 403 (a substitute may not read other dates)."""
-        if g.user["role"] != "teacher" or bid in teacher_batches(g.user["id"]): return None
+        if g.user["role"] != "teacher" or bid in teacher_batches(g.user["id"]) or reads_all(): return None
         if any(a <= day.isoformat() <= z for a, z in sub_windows(g.user["id"], day).get(bid, [])): return None
         return err("You are a substitute for this batch only on the dates the admin set", 403)
+
+    # ---------- every teacher's classes, to look at (v0.8.90) ----------
+    def reads_all():
+        """True when this request may LOOK AT every batch: a teacher with the opt-in "all_classes" area, and only for a GET. Any change to a batch
+        that is not theirs is therefore refused by manage(), whatever the page shows. teacher_batches() stays "my own batches"."""
+        return request.method in ("GET", "HEAD") and g.user["role"] == "teacher" and can("all_classes")
+    app.extensions["reads_all"] = reads_all
 
     def batch(bid):
         return one(BQ + " WHERE b.id=?", (bid,))
@@ -118,6 +125,8 @@ def register(app, c):
         if not b: return None, err("Batch not found", 404)
         if g.user["role"] == "admin" or (g.user["role"] == "teacher" and bid in (class_batches(g.user["id"]) if cls else teacher_batches(g.user["id"]))):
             return b, None
+        if reads_all(): return b, None
+        if g.user["role"] == "teacher" and can("all_classes"): return None, err("You can look at this class, but only its own teacher or an admin can change it", 403)
         return None, err("This is not your batch", 403)
 
     def viewable(bid):
@@ -125,7 +134,7 @@ def register(app, c):
         b = batch(bid)
         if not b: return None, err("Batch not found", 404)
         u = g.user
-        if u["role"] == "admin" or (u["role"] == "teacher" and bid in teacher_batches(u["id"])): return b, None
+        if u["role"] == "admin" or (u["role"] == "teacher" and bid in teacher_batches(u["id"])) or reads_all(): return b, None
         if u["role"] == "student" and one("SELECT 1 x FROM enrollments WHERE student_id=? AND batch_id=? AND status='active'", (u["id"], bid)):
             return b, None
         return None, err("You do not have access to this batch", 403)
@@ -135,6 +144,7 @@ def register(app, c):
         u, w, a = g.user, [], []
         if u["role"] == "teacher":
             mine = sorted(class_batches(u["id"]) if scope == "class" else teacher_batches(u["id"]))
+            if batch_id and batch_id not in mine and reads_all(): mine = [batch_id]   # v0.8.90: only when that batch is asked for; without a batch_id the lists stay "my own"
             if batch_id and batch_id not in mine: abort(403, "This is not your batch")   # an unassigned batch: 403, not an empty list (Session 15)
             if not mine: return []
             w.append(f"b.id IN ({','.join('?' * len(mine))})"); a += mine
@@ -257,7 +267,7 @@ def register(app, c):
         if d1 < d0 or (d1 - d0).days > 62: return err("Choose a date range of up to 62 days")
         bid = request.args.get("batch_id", type=int)
         out = [clean(o) for o in occurrences(my_batches(bid, "class"), d0, d1)]
-        if g.user["role"] == "teacher":   # as a substitute: only the substituted dates of that batch
+        if g.user["role"] == "teacher" and not (bid and reads_all()):   # as a substitute: only the substituted dates of that batch
             own = teacher_batches(g.user["id"]); win = sub_windows(g.user["id"])
             out = [o for o in out if o["batch_id"] in own or any(a <= o["date"] <= z for a, z in win.get(o["batch_id"], []))]
         return jsonify(out)
@@ -436,6 +446,16 @@ def register(app, c):
                          "days": b["days"], "start_time": b["start_time"], "end_time": b["end_time"],
                          **({"substitute_until": max(z for a, z in sub_windows(g.user["id"]).get(b["id"], [(0, "")]))} if b["id"] not in teacher_batches(g.user["id"]) else {})}
                         for b in my_batches(scope="class")])
+
+    @app.get("/api/all-classes")
+    @auth("teacher", perm="all_classes")
+    def l_all_classes():
+        """v0.8.90: every batch with its teacher, for the All classes tab. The screens of one batch use the same routes as Classroom."""
+        e = gate("classroom")
+        if e: return e
+        n = {r["batch_id"]: r["n"] for r in rows("SELECT batch_id,COUNT(DISTINCT student_id) n FROM enrollments WHERE status='active' GROUP BY batch_id")}
+        mine = teacher_batches(g.user["id"])
+        return jsonify([{**b, "students": n.get(b["id"], 0), "mine": b["id"] in mine} for b in rows(BQ + " ORDER BY c.name,b.code,b.id")])
 
     @app.get("/api/my/attendance")
     @auth("student", perm="progress")
@@ -671,7 +691,7 @@ def register(app, c):
         s = one("SELECT s.*,a.batch_id,b.teacher_id FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN batches b ON b.id=a.batch_id WHERE s.id=?", (sid,))
         if not s or not s["file"]: return err("File not found", 404)
         u = g.user
-        if not (u["role"] == "admin" or (u["role"] == "teacher" and s["batch_id"] in teacher_batches(u["id"])) or (u["role"] == "student" and s["student_id"] == u["id"] and one("SELECT 1 x FROM enrollments WHERE student_id=? AND batch_id=? AND status='active'", (u["id"], s["batch_id"])))):
+        if not (u["role"] == "admin" or (u["role"] == "teacher" and s["batch_id"] in teacher_batches(u["id"])) or reads_all() or (u["role"] == "student" and s["student_id"] == u["id"] and one("SELECT 1 x FROM enrollments WHERE student_id=? AND batch_id=? AND status='active'", (u["id"], s["batch_id"])))):
             return err("You do not have access to this file", 403)
         return send_private(s["file"], s["file_name"])
 
@@ -1049,6 +1069,10 @@ def register(app, c):
         """Admin, or the teacher/admin who posted this tutorial: the people who may see its answers."""
         return g.user["role"] == "admin" or (g.user["role"] == "teacher" and t["uploaded_by"] == g.user["id"])
 
+    def reads_answers(t):
+        """v0.8.90: staff_of(), or a teacher who may look at every class (GET only, so grading stays with staff_of)."""
+        return staff_of(t) or reads_all()
+
     STU_TUT = "(t.course_id IS NULL OR t.course_id IN (SELECT b2.course_id FROM enrollments e2 JOIN batches b2 ON b2.id=e2.batch_id WHERE e2.student_id=? AND e2.status='active'))"
 
     def teacher_tut_sql():
@@ -1059,6 +1083,7 @@ def register(app, c):
 
     def tut_blocked(tid):
         """A student may open a tutorial only if it is general (no course) or belongs to a course they are ACTIVELY enrolled in. Returns an error response or None."""
+        if reads_all(): return None
         if g.user["role"] == "teacher" and one("SELECT 1 x FROM tutorials WHERE id=?", (tid,)):
             sql, a = teacher_tut_sql()
             if not one(f"SELECT 1 x FROM tutorials t WHERE t.id=? AND {sql}", (tid, *a)): return err("You do not have access to this tutorial", 403)
@@ -1119,9 +1144,13 @@ def register(app, c):
         if cid: w.append("t.course_id=?"); a.append(cid)
         if q: w.append("(t.title LIKE ? OR t.body LIKE ?)"); a += [f"%{q}%"] * 2
         if g.user["role"] == "teacher":
-            sql, ta = teacher_tut_sql(); w.append(sql); a += ta
             tb = request.args.get("batch_id", type=int)
-            if tb:   # the picker's batch: tutorials of its course, plus the teacher's own general posts (403 if not their batch)
+            other = bool(tb) and tb not in teacher_batches(g.user["id"]) and reads_all()   # v0.8.90: another teacher's batch
+            if other:   # its course's tutorials, plus its teacher's general posts
+                w.append("(t.course_id=(SELECT course_id FROM batches WHERE id=?) OR (t.course_id IS NULL AND t.uploaded_by=(SELECT teacher_id FROM batches WHERE id=?)))"); a += [tb, tb]
+            else:
+                sql, ta = teacher_tut_sql(); w.append(sql); a += ta
+            if tb and not other:   # the picker's batch: tutorials of its course, plus the teacher's own general posts (403 if not their batch)
                 if tb not in teacher_batches(g.user["id"]): return err("This is not your batch", 403)
                 w.append("(t.course_id=(SELECT course_id FROM batches WHERE id=?) OR (t.course_id IS NULL AND t.uploaded_by=?))"); a += [tb, g.user["id"]]
         if g.user["role"] == "student":
@@ -1152,7 +1181,7 @@ def register(app, c):
                 s = mine.get(t["id"])
                 t["my_submission"] = {"submitted_at": s["submitted_at"], "has_file": bool(s["has_file"]), "has_text": bool(s["has_text"]),
                                       "grade": s["grade"], "feedback": s["feedback"], "graded": s["graded_at"] is not None} if s else None
-            if staff and staff_of(t):
+            if staff and reads_answers(t):
                 t["can_view_answers"] = True
                 cn = counts.get(t["id"]) or {}
                 t["answer_count"], t["ungraded_count"] = cn.get("n") or 0, cn.get("todo") or 0
@@ -1254,14 +1283,14 @@ def register(app, c):
         if e: return e
         t = one("SELECT id,title,uploaded_by,max_points FROM tutorials WHERE id=?", (tid,))
         if not t: return err("Tutorial not found", 404)
-        if not staff_of(t): return err("You can only see answers to your own tutorials", 403)
+        if not reads_answers(t): return err("You can only see answers to your own tutorials", 403)
         subs = rows("SELECT s.id,s.student_id,u.full_name,s.text_answer,s.file_name,(s.file IS NOT NULL) AS has_file,s.submitted_at,s.grade,s.feedback,s.graded_at,gu.full_name AS graded_by_name "
                     "FROM tutorial_submissions s JOIN users u ON u.id=s.student_id LEFT JOIN users gu ON gu.id=s.graded_by WHERE s.tutorial_id=? "
                     "ORDER BY (s.graded_at IS NOT NULL), s.submitted_at DESC, s.id DESC", (tid,))   # v0.8.37: answers waiting for a grade first
         for s in subs:
             s["has_file"] = bool(s["has_file"])
             s["changed_after_grading"] = bool(s["graded_at"] and s["submitted_at"] and s["submitted_at"] > s["graded_at"])
-        return jsonify(tutorial={"id": t["id"], "title": t["title"], "max_points": t["max_points"]}, submissions=subs,
+        return jsonify(tutorial={"id": t["id"], "title": t["title"], "max_points": t["max_points"]}, submissions=subs, view_only=not staff_of(t),
                        can_edit_grades=g.user["role"] == "admin" or can("edit_grades"))
 
     @app.post("/api/tutorial-submissions/<int:sid>/grade")
@@ -1307,7 +1336,7 @@ def register(app, c):
         s = one("SELECT s.file,s.file_name,s.student_id,t.uploaded_by FROM tutorial_submissions s JOIN tutorials t ON t.id=s.tutorial_id WHERE s.id=?", (sid,))
         if not s or not s["file"]: return err("File not found", 404)
         u = g.user
-        if not ((u["role"] == "student" and s["student_id"] == u["id"]) or staff_of(s)): return err("You do not have access to this file", 403)
+        if not ((u["role"] == "student" and s["student_id"] == u["id"]) or reads_answers(s)): return err("You do not have access to this file", 403)
         return send_private(s["file"], s["file_name"])
 
     # ---------- home (student + teacher) ----------
