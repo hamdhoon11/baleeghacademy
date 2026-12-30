@@ -530,3 +530,7 @@ Notification links: `office:c<conversation id>`, `office:t<task id>`. A pop-up o
 | GET | `/api/all-classes` | teacher with `all_classes` and `classroom` | every batch with its teacher, times, number of students, `mine` |
 
 With `all_classes` a teacher may also GET the class routes of any batch (attendance, assignments and answers, gradebook, results, materials, outlines, recordings, timetable, tutorials, final tests) by its `batch_id` or item id; any other method on a batch that is not theirs answers 403 or 404. Lists without a `batch_id` stay their own batches. `GET /api/staff/papers` has `sees_all`; such a teacher reads and comments on every paper, a `decision` answers 403.
+
+## v0.8.91: teachers in the final test room
+
+The batch's own teacher (area `classroom`) may use `GET /api/final-tests/<id>/monitor`, `GET .../students/<sid>/frame`, `POST .../messages`, `POST .../signal` and `POST .../students/<sid>/action` with `hand_down` only (other actions 403). `monitor` has `can_control`; `GET /api/final-tests` has `can_join`.

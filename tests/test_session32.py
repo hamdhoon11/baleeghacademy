@@ -58,8 +58,8 @@ OPEN = {
  # v0.8.70: phone pop-ups: everyone signed in manages their own devices
  ("GET", "/api/push/key"): ALL, ("POST", "/api/push/subscribe"): ALL, ("POST", "/api/push/unsubscribe"): ALL, ("POST", "/api/push/test"): ALL,
  # v0.8.85: final tests. Invigilators watch only the tests an admin gave them; students need the access an admin gives (finaltest.py, tests/test_v0885.py).
- ("GET", "/api/final-tests"): FT4, ("GET", "/api/final-tests/<int:tid>"): AT, ("GET", "/api/final-tests/<int:tid>/monitor"): AI,
- ("POST", "/api/final-tests/<int:tid>/students/<int:sid>/action"): AI, ("GET", "/api/final-tests/<int:tid>/students/<int:sid>/frame"): AI,
+ ("GET", "/api/final-tests"): FT4, ("GET", "/api/final-tests/<int:tid>"): AT, ("GET", "/api/final-tests/<int:tid>/monitor"): ("admin", "teacher", "invigilator"),
+ ("POST", "/api/final-tests/<int:tid>/students/<int:sid>/action"): ("admin", "teacher", "invigilator"), ("GET", "/api/final-tests/<int:tid>/students/<int:sid>/frame"): ("admin", "teacher", "invigilator"),
  ("POST", "/api/final-tests/<int:tid>/add-time"): AI, ("POST", "/api/final-tests/<int:tid>/end"): AI, ("POST", "/api/final-tests/<int:tid>/enter"): ("student",),
  ("POST", "/api/final-tests/<int:tid>/beat"): ("student",), ("POST", "/api/final-tests/<int:tid>/frame"): ("student",), ("POST", "/api/final-tests/<int:tid>/finish"): ("student",),
  ("GET", "/api/final-tests/<int:tid>/paper"): FT4, ("POST", "/api/final-tests/<int:tid>/stop-writing"): ("student",),   # v0.8.86: finalpapers.py
@@ -71,7 +71,7 @@ OPEN = {
  ("GET", "/api/meetings"): FT4, ("GET", "/api/meetings/options"): AT, ("POST", "/api/meetings"): AT, ("GET", "/api/meetings/<int:mid>"): FT4, ("PATCH", "/api/meetings/<int:mid>"): AT, ("DELETE", "/api/meetings/<int:mid>"): AT,
  ("POST", "/api/meetings/<int:mid>/enter"): FT4, ("POST", "/api/meetings/<int:mid>/beat"): FT4, ("POST", "/api/meetings/<int:mid>/leave"): FT4, ("POST", "/api/meetings/<int:mid>/signal"): FT4,
  ("POST", "/api/meetings/<int:mid>/messages"): FT4, ("POST", "/api/meetings/<int:mid>/present"): FT4, ("POST", "/api/meetings/<int:mid>/control"): FT4, ("POST", "/api/meetings/<int:mid>/end"): FT4,
- ("POST", "/api/final-tests/<int:tid>/messages"): AIS, ("POST", "/api/final-tests/<int:tid>/signal"): AIS,
+ ("POST", "/api/final-tests/<int:tid>/messages"): FT4, ("POST", "/api/final-tests/<int:tid>/signal"): FT4,
 }
 # admin-only routes with no permission area: each checks inside the route, and test_03 / test_04 prove it.
 NO_AREA = {("GET", "/api/admin/dashboard"), ("GET", "/api/dashboard"), ("GET", "/api/admin/todo"), ("GET", "/api/users"), ("POST", "/api/whatsapp/prepare"), ("POST", "/api/whatsapp/sent"),

@@ -1,6 +1,6 @@
 /* v0.8.85: Final tests (finaltest.py).
    - views.final_test: the tab. Admins set tests up and give access; invigilators open their room; students read the rules and enter.
-   - CT.final_test: the same list inside Classroom, for one batch (teachers: to look only).
+   - CT.final_test: the same list inside Classroom, for one batch (teachers: to look, and v0.8.91 to join the room of their own batch's test).
    - FT: the two live rooms, the student's test area and the invigilator's room. They sit in #ftroom, on top of the page and OUTSIDE #root, so a redraw of the
      portal never touches the camera or a half-answered test.
    The camera goes straight from the student's browser to the invigilator's (WebRTC). The portal passes only the connection notes; nothing is recorded.
@@ -38,7 +38,7 @@ CT.final_test = async b => {
   if (S.user.role === "admin") return await ftNew(b.id) + ftAdminList(r.tests) + `<div class="panel"><h2>${t("Test rules")}</h2>${ftRules(r.rules)}</div>`;
   const full = await Promise.all(r.tests.slice(0, 5).map(x => api("/final-tests/" + x.id)));
   const work = await Promise.all(full.map(x => x.phase === "over" ? api(`/final-tests/${x.id}/papers`) : null));   // v0.8.86: the teacher grades here
-  return (full.map((x, i) => `<div class="panel">${ftMeta(x)}${work[i] ? ftPapers(work[i], b.ro) : ""}<details class="ft-d"><summary>${t("Students")} (${x.students.filter(s => s.access).length} / ${x.students.length})</summary>${x.students.map(s => `<div class="cl"><span dir="auto">${esc(s.full_name)}</span>${s.access ? ftTag(FT_ST[s.status]) : tag(t("No access yet"), "warn")}</div>`).join("")}</details></div>`).join("")
+  return (full.map((x, i) => `<div class="panel">${ftMeta(x)}${!b.ro && r.tests[i].can_join && x.phase !== "over" ? `<p class="mt1"><button class="btn" data-do="ftWatch" data-id="${x.id}">${t("Join the test room")}</button></p><p class="hint">${t("You can see, listen, talk and write to students. The invigilator runs the test: time, ending it and removing a student stay with them.")}</p>` : ""}${work[i] ? ftPapers(work[i], b.ro) : ""}<details class="ft-d"><summary>${t("Students")} (${x.students.filter(s => s.access).length} / ${x.students.length})</summary>${x.students.map(s => `<div class="cl"><span dir="auto">${esc(s.full_name)}</span>${s.access ? ftTag(FT_ST[s.status]) : tag(t("No access yet"), "warn")}</div>`).join("")}</details></div>`).join("")
     || `<div class="panel"><p>${t("No final test yet. The academy's admin sets it up.")}</p></div>`) + `<div class="panel"><h2>${t("Test rules")}</h2>${ftRules(r.rules)}</div>`;
 };
 const ftAdminList = tests => tests.map(x => { const c = x.counts, n = Object.values(c).reduce((a, b) => a + b, 0);
@@ -56,7 +56,7 @@ function ftStudentList(r) {
     if (x.phase === "early") return `<p class="msg ok m0">${esc(t("You have access. The test area opens at {t}.").replace("{t}", ftWhen(x.opens_at)))}</p>`;
     return `<button class="btn big" data-do="ftEnter" data-id="${x.id}" data-title="${esc(x.title)}" data-cam="${x.camera}" data-mic="${x.mic ? 1 : 0}" data-up="${x.uploads && x.phase === "handin" ? 1 : 0}">${t(x.status === "in" ? "Go back into the test" : "Enter the test area")}</button>`;
   };
-  const cam = x => x.camera === "off" ? "" : `<p class="hint">📷 ${esc(t(x.camera === "required" ? (x.mic ? "You need a camera and microphone. The invigilator sees and hears you during the test. Nothing is recorded." : "You need a camera. The invigilator sees you during the test. Nothing is recorded.") : "The invigilator can see you if you turn your camera on. Nothing is recorded."))}</p>`;
+  const cam = x => x.camera === "off" ? "" : `<p class="hint">📷 ${esc(t(x.camera === "required" ? (x.mic ? "You need a camera and microphone. The invigilator and your teacher can see and hear you during the test. Nothing is recorded." : "You need a camera. The invigilator and your teacher can see you during the test. Nothing is recorded.") : "The invigilator and your teacher can see you if you turn your camera on. Nothing is recorded."))}</p>`;
   const plan = x => !x.access || x.phase === "over" || x.status === "finished" ? "" : (x.has_paper && x.reading_min ? `<p class="hint">📄 ${esc(t("First you have {n} minutes to read the question paper. Then the writing time starts.").replace("{n}", x.reading_min))}</p>` : "") + (x.uploads ? `<p class="hint">📤 ${esc(t("Have paper and a pen ready. At the end you have {n} minutes to photograph or scan your pages and upload them here.").replace("{n}", x.handin_min))}</p>` : "");
   S.ftRules = Object.fromEntries(r.tests.map(x => [x.id, x.rules]));
   return (r.tests.map(x => `<div class="panel${x.access && x.phase !== "over" ? " next" : ""}">${ftMeta(x)}${x.access ? cam(x) + plan(x) : ""}${act(x)}</div>`).join("") || `<div class="panel"><p>${t("You have no final test yet.")}</p></div>`)
@@ -272,7 +272,7 @@ const FT = (() => {
   // ===== student: rules and camera check =====
   async function check(id, title, cam, mic) {
     open("ft-check", title, `<div class="ft-card"><h1 dir="auto">${esc(title)}</h1><div class="ft-say" role="alert" hidden></div><h2>${t("1. Read the rules")}</h2><div class="ft-rbox" tabindex="0">${ftRules((S.ftRules || {})[id])}</div>
-      ${cam === "off" ? "" : `<h2>${t("2. Turn on your camera")}</h2><div class="ft-prev"><video playsinline autoplay muted hidden></video><p class="hint">${esc(t(mic ? "The browser asks to use your camera and microphone. Press Allow. Only the invigilator sees and hears you. Nothing is recorded." : "The browser asks to use your camera. Press Allow. Only the invigilator sees you. Nothing is recorded."))}</p></div><button class="btn" data-ft="cam">${t("Turn on camera")}</button>`}
+      ${cam === "off" ? "" : `<h2>${t("2. Turn on your camera")}</h2><div class="ft-prev"><video playsinline autoplay muted hidden></video><p class="hint">${esc(t(mic ? "The browser asks to use your camera and microphone. Press Allow. Only the invigilator, your teacher and the academy's admins can see and hear you. Nothing is recorded." : "The browser asks to use your camera. Press Allow. Only the invigilator, your teacher and the academy's admins can see you. Nothing is recorded."))}</p></div><button class="btn" data-ft="cam">${t("Turn on camera")}</button>`}
       <label class="chk ft-ok"><input type="checkbox" id="ft_ok"> <span>${t("I have read the rules and I accept them.")}</span></label>
       <div class="rowflex"><button class="btn alt big" data-ft="go" disabled>${t("Enter the test area")}</button><button class="btn" data-ft="x">${t("Cancel")}</button></div></div>`);
     const r = R; Object.assign(r, {id, title, cam, mic});
@@ -408,6 +408,7 @@ const FT = (() => {
       if (was === "reading" && j.phase === "running") say(t("The writing time starts now. You may write."), "ok", 15000);
       if (was && was !== "handin" && handing) say(t("Stop writing now. Take a photo or scan of every page and upload them here."), "err", 0);
     }
+    const who = m => (m.teacher ? m.teacher + " · " : "") + t((m.teacher ? "Teacher" : "Invigilator") + (m.student_id ? "" : ", to everyone"));   // v0.8.91: a student sees which teacher writes
     r.failed = x => { q(".ft-net").textContent = t("No connection. Trying again…"); };
     loop(async () => {
       const aw = away(), hs = r.handSet;
@@ -422,8 +423,8 @@ const FT = (() => {
       setClock(j); r.t = j; draw(j);
       if (r.handSet == null) { r.hand = j.hand; q("[data-ft=hand]").setAttribute("aria-pressed", r.hand); }
       if (r.wasAway && !aw) say(t("You left the test page. The invigilator has been told. Stay on this page."), "err", 12000); r.wasAway = aw;
-      addMsgs(j.messages, m => ({me: !m.from_staff, who: t(m.from_staff ? (m.student_id ? "Invigilator" : "Invigilator, to everyone") : "You")}));
-      const last = j.messages.filter(m => m.from_staff).pop(); if (last && r.primed) say(`${t("Invigilator")}: ${last.body}`, "warn", 20000);
+      addMsgs(j.messages, m => ({me: !m.from_staff, who: m.from_staff ? who(m) : t("You")}));
+      const last = j.messages.filter(m => m.from_staff).pop(); if (last && r.primed) say(`${who(last)}: ${last.body}`, "warn", 20000);
       r.primed = true;
       for (const s of j.signals) await signal(s).catch(e => console.warn("camera link", e));
       if (j.signals.some(s => s.kind === "want")) r.quick = 6;
@@ -469,8 +470,9 @@ const FT = (() => {
   async function watch(id) {
     const peer = `v:${S.user.id}:${rid()}`, base = `/final-tests/${id}`;
     const j0 = await api(`${base}/monitor?peer=${encodeURIComponent(peer)}`);
+    const run = j0.can_control;   // false for a teacher (v0.8.91): in the room to see and talk, not to run the test
     open("ft-inv", j0.test.title, `<header class="ft-top"><div class="ft-ti"><b dir="auto">${esc(j0.test.title)}</b><small>${esc(j0.test.course_name)} · ${esc(j0.test.batch_code)} · <span class="ft-net"></span></small></div><div class="ft-clock" role="timer"><small></small><b>--:--</b></div>
-        <div class="ft-tools"><button class="btn sm" data-ft="talk" aria-pressed="false">🎙 ${t("Talk to everyone")}</button><button class="btn sm" data-ft="chat">💬 ${t("Messages")} <span class="bdg ft-un" hidden></span></button><button class="btn sm" data-ft="time">⏱ ${t("Add time")}</button><button class="btn sm danger" data-ft="end">${t("End the test")}</button><button class="btn sm alt" data-ft="x">${t("Leave the room")}</button></div></header>
+        <div class="ft-tools"><button class="btn sm" data-ft="talk" aria-pressed="false">🎙 ${t("Talk to everyone")}</button><button class="btn sm" data-ft="chat">💬 ${t("Messages")} <span class="bdg ft-un" hidden></span></button>${run ? `<button class="btn sm" data-ft="time">⏱ ${t("Add time")}</button><button class="btn sm danger" data-ft="end">${t("End the test")}</button>` : ""}<button class="btn sm alt" data-ft="x">${t("Leave the room")}</button></div></header>
       <div class="ft-say msg" role="alert" hidden></div><div class="ft-body"><div class="ft-left"><div class="ft-nobody msg warn" hidden></div><div class="ft-grid"></div><section class="ft-rest"></section></div><section class="ft-side"><h2>${t("What is happening")}</h2><ul class="ft-log" aria-live="polite"></ul></section></div>
       ${chatHtml(`<label class="sr-only" for="ft_to">${t("To")}</label><select id="ft_to"><option value="">${t("To everyone")}</option></select>`)}`);
     const r = Object.assign(R, {id, tiles: new Map(), talk: null, mic: null, lastEvent: 0});
@@ -507,7 +509,7 @@ const FT = (() => {
     function tile(s) {
       const el = document.createElement("article"); el.className = "ft-tile"; el.dataset.s = s.id;
       el.innerHTML = `<div class="ft-pic"><video playsinline autoplay muted></video><img alt="" hidden><p class="ft-no"></p><span class="ft-badge"></span></div><div class="ft-nm"><b dir="auto">${esc(s.full_name)}</b><span class="ft-fl"></span></div>
-        <div class="ft-act"><button class="btn sm" data-ft="big" data-s="${s.id}">${t("Enlarge")}</button><button class="btn sm" data-ft="hear" data-s="${s.id}" aria-pressed="false">${t("Listen")}</button><button class="btn sm" data-ft="say1" data-s="${s.id}" aria-pressed="false">${t("Talk")}</button><button class="btn sm" data-ft="to" data-s="${s.id}">${t("Message")}</button><button class="btn sm" data-ft="time1" data-s="${s.id}">${t("+ Time")}</button><button class="btn sm danger" data-ft="rm" data-s="${s.id}">${t("Remove")}</button></div>`;
+        <div class="ft-act"><button class="btn sm" data-ft="big" data-s="${s.id}">${t("Enlarge")}</button><button class="btn sm" data-ft="hear" data-s="${s.id}" aria-pressed="false">${t("Listen")}</button><button class="btn sm" data-ft="say1" data-s="${s.id}" aria-pressed="false">${t("Talk")}</button><button class="btn sm" data-ft="to" data-s="${s.id}">${t("Message")}</button>${run ? `<button class="btn sm" data-ft="time1" data-s="${s.id}">${t("+ Time")}</button><button class="btn sm danger" data-ft="rm" data-s="${s.id}">${t("Remove")}</button>` : ""}</div>`;
       q(".ft-grid").appendChild(el);
       const k = {id: s.id, el, state: "", tries: 0, first: Date.now()}; r.tiles.set(s.id, k); return k;
     }
@@ -533,7 +535,7 @@ const FT = (() => {
       const nb = q(".ft-nobody"); nb.hidden = !!inside.length; nb.textContent = t(!j.students.length ? "No student has access to this test yet. An admin gives it." : "Nobody is in the test area now. Students appear here when they enter.");
       q(".ft-net").textContent = t("{a} inside · {b} finished · {c} with access").replace("{a}", inside.length).replace("{b}", j.students.filter(s => s.status === "finished").length).replace("{c}", j.students.length);
       const late = r.t.late_min && j.now > r.t.starts_at + r.t.late_min * 60, over = r.t.phase === "over";
-      const html = j.students.filter(s => s.status !== "in").map(s => `<div class="cl"><span dir="auto">${esc(s.full_name)}</span><span>${s.status === "allowed" ? tag(t(s.entered_at ? "Outside" : "Not here yet"), "warn") : ftTag(FT_ST[s.status])} ${over || (s.status === "allowed" && (!late || s.late_ok || s.entered_at)) ? "" : `<button class="btn sm" data-ft="let" data-s="${s.id}">${t(s.status === "allowed" ? "Let in late" : "Let back in")}</button>`}</span></div>`).join("");
+      const html = j.students.filter(s => s.status !== "in").map(s => `<div class="cl"><span dir="auto">${esc(s.full_name)}</span><span>${s.status === "allowed" ? tag(t(s.entered_at ? "Outside" : "Not here yet"), "warn") : ftTag(FT_ST[s.status])} ${!run || over || (s.status === "allowed" && (!late || s.late_ok || s.entered_at)) ? "" : `<button class="btn sm" data-ft="let" data-s="${s.id}">${t(s.status === "allowed" ? "Let in late" : "Let back in")}</button>`}</span></div>`).join("");
       if (r.rest !== html) { r.rest = html; q(".ft-rest").innerHTML = html ? `<h2>${t("Not in the test area")}</h2>${html}` : ""; }
       const to = $("#ft_to"), opts = j.students.map(s => s.id + s.full_name).join(); if (r.opts !== opts) { r.opts = opts; const v = to.value; to.innerHTML = `<option value="">${t("To everyone")}</option>` + j.students.map(s => `<option value="${s.id}">${esc(s.full_name)}</option>`).join(""); to.value = v; }
       j.events.forEach(e => { r.lastEvent = Math.max(r.lastEvent, e.id); q(".ft-log").insertAdjacentHTML("afterbegin", `<li class="${FT_WARN.includes(e.kind) ? "w" : ""}"><bdi dir="ltr">${esc(fmtTime(e.at).slice(11))}</bdi> ${ftEvent(e)}</li>`); });
@@ -541,7 +543,7 @@ const FT = (() => {
       const nm = j.messages.filter(m => !m.from_staff).pop(); if (nm && r.primed && q(".ft-chat").hidden) say(`${nm.student || ""}: ${nm.body}`, "warn", 12000);
       addMsgs(j.messages, m => ({me: !!m.from_staff, who: m.from_staff ? `${m.author || t("Invigilator")} → ${m.student || t("everyone")}` : m.student || ""}));
       r.primed = true;
-      q("[data-ft=end]").hidden = !["reading", "running"].includes(r.t.phase); q("[data-ft=time]").hidden = ["handin", "over"].includes(r.t.phase);
+      if (run) q("[data-ft=end]").hidden = !["reading", "running"].includes(r.t.phase); if (run) q("[data-ft=time]").hidden = ["handin", "over"].includes(r.t.phase);
       if (r.t.camera !== "off") { await Promise.all(j.signals.filter(x => x.kind === "offer").map(x => onOffer(x).catch(e => console.warn("camera link", e)))); await Promise.all([...r.tiles.values()].map(k => link(k, k.s))); }
       await Promise.all([...r.tiles.values()].map(k => still(k).catch(() => {})));
     }
