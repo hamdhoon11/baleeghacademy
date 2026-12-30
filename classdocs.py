@@ -92,7 +92,7 @@ def register(app, c, my_batches, save_file, rm, send_private):
     def cd_file(did):
         d = one("SELECT file,file_name FROM class_docs WHERE id=?", (did,))
         if not d: return err("File not found", 404)
-        if g.user["role"] != "admin" and did not in {x["id"] for x in visible(my_batches())}: return err("You do not have access to this document", 403)
+        if g.user["role"] != "admin" and not app.extensions["reads_all"]() and did not in {x["id"] for x in visible(my_batches())}: return err("You do not have access to this document", 403)
         return send_private(d["file"], d["file_name"])
 
     @app.delete("/api/class-docs/<int:did>")

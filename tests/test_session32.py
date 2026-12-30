@@ -22,7 +22,7 @@ OPEN = {
  ("PUT", "/api/batches/<int:bid>/meet-link"): AT, ("POST", "/api/batches/<int:bid>/recordings"): AT, ("POST", "/api/batches/<int:bid>/sessions"): AT,
  ("GET", "/api/batches/<int:bid>/students"): AT, ("GET", "/api/courses"): ALL, ("GET", "/api/enrollments"): ALL, ("GET", "/api/invoices/<int:iid>"): AS,
  ("POST", "/api/invoices/<int:iid>/slips"): ("student",), ("GET", "/api/materials"): ALL, ("GET", "/api/class-docs"): ALL, ("GET", "/api/class-docs/<int:did>/file"): ALL, ("DELETE", "/api/materials/<int:mid>"): AT, ("GET", "/api/materials/<int:mid>/file"): ALL,
- ("GET", "/api/my/attendance"): ("student",), ("GET", "/api/my/batches"): ("student", "teacher"), ("GET", "/api/my/earnings"): ("teacher",), ("GET", "/api/my/fees"): ("student",),
+ ("GET", "/api/my/attendance"): ("student",), ("GET", "/api/my/batches"): ("student", "teacher"), ("GET", "/api/all-classes"): ("teacher",), ("GET", "/api/my/earnings"): ("teacher",), ("GET", "/api/my/fees"): ("student",),
  ("GET", "/api/my/fees/summary"): ("student",), ("GET", "/api/my/fees/statement.pdf"): ("student",), ("GET", "/api/my/given-grades"): ("teacher",), ("GET", "/api/my/grades"): ("student",), ("GET", "/api/my/home"): ("student", "teacher"), ("GET", "/api/my/files"): ("student", "teacher"),
  ("GET", "/api/my/information"): ("student", "teacher"), ("GET", "/api/my/substitutions"): ("teacher",), ("GET", "/api/notifications"): ALL,
  ("POST", "/api/notifications/<int:nid>/read"): ALL, ("POST", "/api/notifications/read-all"): ALL, ("GET", "/api/notifications/unread-count"): ALL,

@@ -15,7 +15,7 @@ Read this instead of the source. Regenerate the route and table sections with th
 
 ## Permission areas (settings_schema.py)
 
-`admissions, courses, batches, classroom, people, enrollments, fees, settings, audit, tutorials, assignments, progress, materials, create_tutorials, submit_tutorial_work, class_links, recordings, add_recordings, student_information, teacher_information, edit_grades, cancel_class, finance`. Role defaults are in `ROLE_AREAS` and tab order in `ROLE_TABS`. `edit_grades` and `cancel_class` are teacher opt-ins; `finance` (admin, Session 23) is part of a full admin's "everything", a limited admin needs it ticked.
+`admissions, courses, batches, classroom, people, enrollments, fees, settings, audit, tutorials, assignments, progress, materials, create_tutorials, submit_tutorial_work, class_links, recordings, add_recordings, student_information, teacher_information, edit_grades, cancel_class, finance`. Role defaults are in `ROLE_AREAS` and tab order in `ROLE_TABS`. `edit_grades`, `cancel_class` and `all_classes` (v0.8.90) are teacher opt-ins; `finance` (admin, Session 23) is part of a full admin's "everything", a limited admin needs it ticked.
 
 ## Tables (schema.sql)
 

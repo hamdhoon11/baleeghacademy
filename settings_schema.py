@@ -103,10 +103,10 @@ SETTING_KEYS = tuple(SETTINGS)
 # permissions = NULL on a user means "everything their role has" (a full admin for admins). A list means only those areas.
 # The server uses this list to decide which tabs a person sees AND to refuse every request outside it.
 AREAS = ("admissions", "courses", "batches", "classroom", "people", "enrollments", "fees", "settings", "audit", "tutorials",
-         "assignments", "progress", "materials", "create_tutorials", "submit_tutorial_work", "class_links", "recordings", "add_recordings", "student_information", "teacher_information", "edit_grades", "cancel_class", "finance", "staff_room", "write_posts", "office", "final_test", "hold_meetings")
+         "assignments", "progress", "materials", "create_tutorials", "submit_tutorial_work", "class_links", "recordings", "add_recordings", "student_information", "teacher_information", "edit_grades", "cancel_class", "finance", "staff_room", "write_posts", "office", "final_test", "hold_meetings", "all_classes")
 ROLE_AREAS = {
     "admin": ("admissions", "courses", "batches", "classroom", "people", "enrollments", "fees", "settings", "audit", "tutorials", "create_tutorials", "class_links", "add_recordings", "student_information", "teacher_information", "finance", "staff_room", "write_posts", "office", "final_test", "hold_meetings"),
-    "teacher": ("classroom", "tutorials", "create_tutorials", "class_links", "add_recordings", "edit_grades", "cancel_class", "staff_room", "write_posts", "hold_meetings"),
+    "teacher": ("classroom", "tutorials", "create_tutorials", "class_links", "add_recordings", "edit_grades", "cancel_class", "all_classes", "staff_room", "write_posts", "hold_meetings"),
     "student": ("assignments", "progress", "materials", "recordings", "fees", "tutorials", "submit_tutorial_work"),
     "invigilator": (),   # v0.8.85: nothing to tick; an invigilator sees only the final tests an admin gives them (finaltest.py)
 }
@@ -132,12 +132,15 @@ ROLE_AREAS = {
 # "final_test" (admins; v0.8.85) sets up final tests, gives students access and lets the admin watch any test. Part of a full admin's
 # "everything". Students have the tab without an area: what opens a test is the access an admin gives for that test.
 # "hold_meetings" (admins, teachers; v0.8.87) sets up meetings. Everyone has the "meeting_room" tab and sees the meetings meant for them.
+# "all_classes" (teachers; v0.8.90) opens the All classes tab: every teacher's classes, to look at only (learning.reads_all), and every
+# teacher's test papers, to read and comment on (testpapers.py). Made for the chairman, who also teaches. Opt-in like "edit_grades". It needs
+# "classroom" too, and never gives student or teacher records, fees, finance or earnings.
 # READING the Notice board needs no area: the "posts" tab is open to everyone, like Home.
-OPT_IN = {"teacher": ("edit_grades", "cancel_class")}
+OPT_IN = {"teacher": ("edit_grades", "cancel_class", "all_classes")}
 # Tabs in the order they are shown. Home, Dashboard and my_information (Session 16, read-only, own data only) need no permission.
 ROLE_TABS = {
     "admin": ("dashboard", "office", "posts", "meeting_room", "admissions", "interest", "courses", "batches", "timetable", "classroom", "final_test", "tutorials", "staff_room", "people", "student_information", "teacher_information", "enrollments", "online", "fees", "finance", "settings", "audit"),
-    "teacher": ("home", "office", "posts", "meeting_room", "timetable", "classroom", "tutorials", "staff_room", "my_files", "my_earnings", "my_information"),
+    "teacher": ("home", "office", "posts", "meeting_room", "timetable", "classroom", "all_classes", "tutorials", "staff_room", "my_files", "my_earnings", "my_information"),
     "student": ("home", "posts", "meeting_room", "timetable", "assignments", "progress", "materials", "recordings", "final_test", "fees", "tutorials", "my_files", "my_information"),
     "invigilator": ("final_test", "meeting_room"),
 }
@@ -160,7 +163,8 @@ ALWAYS = {("teacher", "office"), ("student", "final_test"), ("invigilator", "fin
 def tabs_for(role, perms):
     """Tabs a person may see. perms is None (everything their role has) or a list of areas."""
     def ok(t):
-        if perms is None: return True
+        if perms is None: return TAB_AREA.get(t) not in OPT_IN.get(role, ())   # v0.8.90: an opt-in tab is not part of "everything"
+        if t == "all_classes" and "classroom" not in perms: return False
         if (role, t) in FULL_ONLY: return False
         if (role, t) in ALWAYS: return True
         if (role, t) in TAB_ANY: return any(a in perms for a in TAB_ANY[(role, t)])
