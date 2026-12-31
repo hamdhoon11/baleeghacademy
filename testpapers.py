@@ -1,14 +1,14 @@
 """v0.8.73: Teachers' room -> Test papers. A teacher uploads a test paper they prepared; a head teacher reviews it and comments.
 
-Who sees a paper: the teacher who uploaded it, every head teacher, the admins of the Teachers' room and (v0.8.90) a teacher with the
-"all_classes" permission, who reads and comments but does not approve. Nobody else: another teacher gets
+Who sees a paper (v0.8.93): the teacher who uploaded it, the head teachers and the admins of the Teachers' room. A HEAD TEACHER'S own paper: that
+head teacher and the admins only, not another head teacher. "All classes" (v0.8.90) no longer opens test papers. Nobody else: another teacher gets
 "not found" for the paper, its files and its comments, and never sees it in the list. Students never reach any route here.
 
 The steps:
   1. The teacher uploads the paper (title, optional batch and test date, notes, the file). Status: "To review". The head teachers are told
      (when there is no head teacher, the admins of the Teachers' room are).
   2. A head teacher or an admin opens it, downloads it, and writes a comment with one of: "Approve", "Needs changes" or a plain comment.
-     The teacher is told. A head teacher's own paper is reviewed by another head teacher or an admin.
+     The teacher is told. A head teacher's own paper is reviewed by an admin.
   3. For "Needs changes" the teacher uploads a corrected version (version 2, 3, ...). Every version is kept; the status goes back to
      "To review" and the reviewers are told. The teacher can also reply with a comment.
   Approving again after a new version is the same step 2.
@@ -48,20 +48,13 @@ def register(app, c, save, rm, send):
     def reviewer():
         return g.user["role"] == "admin" or is_head(g.user["id"])
 
-    def watcher(u):
-        """v0.8.90: a teacher who may read every paper and comment on it (the "all_classes" area). Approving stays with head teachers and admins."""
-        return u["role"] == "teacher" and c.has_perm(u, "all_classes")
-
-    def sees_all():
-        return reviewer() or watcher(g.user)
-
     def heads():
         return [r["id"] for r in rows("SELECT u.id,u.role,u.permissions FROM users u JOIN teachers t ON t.user_id=u.id "
                                       "WHERE u.role='teacher' AND u.is_active=1 AND t.is_head=1") if c.has_perm(r, AREA)]
 
     def reviewers_to_tell(owner):
-        """Head teachers (not the owner); with none, the admins of the Teachers' room."""
-        ids = [i for i in heads() if i != owner]
+        """Head teachers; for a head teacher's own paper, or with no head teacher, the admins of the Teachers' room."""
+        ids = [] if is_head(owner) else heads()
         return ids or [i for i in c.notify_admins_with(AREA) if i != owner]
 
     def form():
@@ -71,8 +64,14 @@ def register(app, c, save, rm, send):
         """The paper when this person may see it, else None (the caller answers 404: a paper someone may not see does not exist for them)."""
         p = one("SELECT * FROM test_papers WHERE id=?", (pid,))
         if not p: return None
-        if p["teacher_id"] == g.user["id"] or sees_all(): return p
-        return None
+        return p if may_see(p, g.user["id"], g.user["role"]) else None
+
+    def may_see(p, uid, role):
+        return role == "admin" or p["teacher_id"] == uid or (is_head(uid) and not is_head(p["teacher_id"]))
+
+    def who_may(p, ids):
+        """Of these people, the ones who can (still) see the paper: nobody is told about a paper they cannot open."""
+        return [u["id"] for u in rows("SELECT id,role FROM users WHERE is_active=1") if u["id"] in set(ids) and may_see(p, u["id"], u["role"])]
 
     def fields(d, creating):
         out = {}
@@ -113,8 +112,10 @@ def register(app, c, save, rm, send):
     @app.get("/api/staff/papers")
     @ROOM
     def tp_list():
-        rv, me = sees_all(), g.user["id"]
-        w, a = ([], []) if rv else (["p.teacher_id=?"], [me])
+        rv, me = reviewer(), g.user["id"]
+        OTHER_HEADS = "p.teacher_id NOT IN (SELECT t.user_id FROM teachers t JOIN users h ON h.id=t.user_id WHERE t.is_head=1 AND h.role='teacher' AND h.is_active=1)"
+        w, a = ([], []) if g.user["role"] == "admin" else ([f"(p.teacher_id=? OR {OTHER_HEADS})"], [me]) if rv else (["p.teacher_id=?"], [me])
+        seen, seen_a = list(w), list(a)
         if request.args.get("teacher_id", "").isdigit() and rv: w.append("p.teacher_id=?"); a.append(int(request.args["teacher_id"]))
         q = (request.args.get("q") or "").strip()[:80]
         if q: w.append("(LOWER(p.title) LIKE ? OR LOWER(COALESCE(u.full_name,'')) LIKE ?)"); a += [f"%{q.lower()}%"] * 2
@@ -123,9 +124,9 @@ def register(app, c, save, rm, send):
         counts = {s: sum(1 for p in base if p["status"] == s) for s in STATUSES}
         st = request.args.get("status") or ""
         shown = [p for p in base if not st or p["status"] == st]
-        teachers = rows("SELECT DISTINCT u.id,u.full_name FROM test_papers p JOIN users u ON u.id=p.teacher_id ORDER BY u.full_name") if rv else []
+        teachers = rows("SELECT DISTINCT u.id,u.full_name FROM test_papers p JOIN users u ON u.id=p.teacher_id" + (" WHERE " + " AND ".join(seen) if seen else "") + " ORDER BY u.full_name", seen_a) if rv else []
         return jsonify(papers=[shape(p) for p in shown], counts=counts, can_review=reviewer(), sees_all=rv, is_admin=g.user["role"] == "admin",
-                       teachers=[dict(t) for t in teachers], no_head=not heads())
+                       teachers=[dict(t) for t in teachers], no_head=not heads(), is_head=g.user["role"] == "teacher" and rv)
 
     @app.post("/api/staff/papers")
     @ROOM
@@ -219,7 +220,7 @@ def register(app, c, save, rm, send):
                 db().execute("INSERT INTO test_paper_comments(paper_id,user_id,body,decision,version,created_at) VALUES(?,?,?,?,?,?)", (pid, g.user["id"], note, None, n, now))
             audit("test_paper_version", "test_paper", pid, f"{p['title']}: version {n}", old=p["status"], new="submitted")
             tell = ([p["reviewed_by"]] if p["reviewed_by"] and p["reviewed_by"] != g.user["id"] else []) + reviewers_to_tell(g.user["id"])
-            c.notify(tell, "test_paper", f"Corrected test paper to review: {p['title']}"[:120], f"Version {n} from {g.user['full_name']}" + (f": {note}" if note else ""), f"staff_room:{pid}")
+            c.notify(who_may(p, tell) or reviewers_to_tell(p["teacher_id"]), "test_paper", f"Corrected test paper to review: {p['title']}"[:120], f"Version {n} from {g.user['full_name']}" + (f": {note}" if note else ""), f"staff_room:{pid}")
             db().commit()
         except Exception:
             db().rollback(); rm(stored); raise
@@ -237,7 +238,7 @@ def register(app, c, save, rm, send):
         mine, adm = p["teacher_id"] == g.user["id"], g.user["role"] == "admin"
         if decision:
             if not reviewer(): return err("Only a head teacher or an admin can approve or ask for changes", 403)
-            if mine and not adm: return err("Your own paper is reviewed by another head teacher or an admin", 403)
+            if mine and not adm: return err("Your own paper is reviewed by an admin", 403)
             if decision == "changes" and not text: return err("Write what needs to change")
         elif not text: return err("Write a comment")
         if len(text) > MAX_COMMENT: return err(f"A comment can be at most {MAX_COMMENT} characters")
@@ -252,9 +253,7 @@ def register(app, c, save, rm, send):
             c.notify([p["teacher_id"]], "test_paper", title[:120], f"{g.user['full_name']}: {text}" if text else g.user["full_name"], f"staff_room:{pid}")
         else:          # the teacher replied: tell whoever reviewed it, or the head teachers
             tell = [p["reviewed_by"]] if p["reviewed_by"] else reviewers_to_tell(g.user["id"])
-            tell += [u["id"] for u in rows("SELECT id,role,permissions FROM users WHERE is_active=1 AND id IN (SELECT user_id FROM test_paper_comments WHERE paper_id=?)", (pid,))
-                     if watcher(u) and c.has_perm(u, AREA)]   # v0.8.90: they commented on it, so they get the answer
-            c.notify({i for i in tell if i != g.user["id"]}, "test_paper", f"Reply on test paper: {p['title']}"[:120], f"{g.user['full_name']}: {text}", f"staff_room:{pid}")
+            c.notify([i for i in who_may(p, tell) or reviewers_to_tell(p["teacher_id"]) if i != g.user["id"]], "test_paper", f"Reply on test paper: {p['title']}"[:120], f"{g.user['full_name']}: {text}", f"staff_room:{pid}")
         db().commit()
         return jsonify(ok=True, status=decision or p["status"]), 201
 

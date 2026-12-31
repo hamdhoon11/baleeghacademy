@@ -52,7 +52,7 @@ try:
         tp = page(br, 390, "t1@v.test")
         check(tp.locator("nav [data-v=all_classes]").count() == 0, "Another teacher has no All classes tab")
         tp.goto(BASE + "/#staff_room"); tp.wait_for_selector("[data-tabs=sr]"); tp.click(e2e_shim.subtab("sr", "papers")); tp.wait_for_selector("[data-do=tpAdd]")
-        check("All classes" in tp.locator("main").inner_text(), "The teacher is told who else can see the papers")
+        check("Only you, the head teachers and the admins" in tp.locator("main").inner_text(), "The teacher is told who can see the papers")
         tp.click("[data-do=tpAdd]"); d = tp.locator("dialog[open]"); d.wait_for(); d.locator("input").first.fill("Mid-term, Arabic Level 1")
         d.locator("input[type=file]").set_input_files(PDF); d.locator("button.btn:not(.alt)").last.click(); tp.wait_for_selector("text=Versions")
         # ---- the admin gives the permission: the boxes start with what the teacher has now ----
@@ -88,18 +88,8 @@ try:
             check("D1" in cp.locator("main").inner_text() and "A1" not in cp.locator("main").inner_text(), f"{w}: Classroom is still his own class")
             if w == 390:
                 cp.click(e2e_shim.subtab("classroom", "materials")); cp.wait_for_selector("#fm"); check(True, "His own class still has its forms")
-            cp.goto(BASE + "/#all_classes"); cp.wait_for_selector("[data-do=acPapers], [data-tabs=all_classes]")
-            if cp.locator("[data-do=acPapers]").count() == 0: cp.click(".crumb a, #topBack"); cp.wait_for_selector("[data-do=acPapers]")
-            cp.click("[data-do=acPapers]"); cp.wait_for_selector("[data-do=tpOpen]")
-            check("Ustaza Fathimath" in cp.locator(".cl", has_text="Mid-term").inner_text(), f"{w}: sees the teacher's test paper")
-            cp.click("[data-do=tpOpen]"); cp.wait_for_selector("#tp_ct")
-            check(cp.locator("[data-dec=approved], [data-dec=changes], [data-do=tpDel], [data-do=tpEdit], [data-do=tpVersion]").count() == 0, f"{w}: can comment, not approve or change")
-            cp.fill("#tp_ct", f"Please make question 3 shorter ({w})"); cp.click("[data-dec='']"); cp.wait_for_timeout(900)
-            check(f"shorter ({w})" in cp.locator(".tpl").inner_text(), f"{w}: the comment is there")
-            cp.screenshot(path=os.path.join(OUT, f"v0890-paper-{w}.png"), full_page=True); cp.context.close()
-        check(sql("SELECT COUNT(*) FROM notifications WHERE user_id=? AND title LIKE 'Comment on your test paper%'", (t1,))[0][0] == 2, "The teacher is told about each comment")
-        tp.reload(); tp.wait_for_selector("main h1"); tp.evaluate(f"openNoteLink('staff_room:{sql('SELECT id FROM test_papers')[0][0]}')"); tp.wait_for_selector(".tpl")
-        check("Chairman Ibrahim" in tp.locator(".tpl").inner_text(), "The teacher reads the chairman's comment")
+            cp.goto(BASE + "/#staff_room"); cp.wait_for_selector("[data-tabs=sr]"); cp.click(e2e_shim.subtab("sr", "papers")); cp.wait_for_selector("[data-do=tpAdd]")
+            check("Mid-term" not in cp.locator("main").inner_text(), f"{w}: another teacher's test paper is not there"); cp.context.close()   # v0.8.93
         br.close()
 finally:
     srv.terminate()

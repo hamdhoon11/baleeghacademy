@@ -26,6 +26,7 @@ REFS = (
     ("learning", "Teachers' room attachment", "staff_messages", "file", "COALESCE(file_name, file)", "created_at"),
     ("learning", "Test paper", "test_paper_files", "file", "COALESCE(file_name, file)", "created_at"),   # v0.8.73
     ("learning", "Final test question paper", "final_tests", "paper_file", "title", "created_at"),   # v0.8.86
+    ("learning", "Final test question paper", "final_test_papers", "file", "label", "created_at"),   # v0.8.93
     ("learning", "Final test page handed in", "final_test_files", "file", "COALESCE(file_name, file)", "created_at"),
     ("learning", "Notice board file", "post_files", "file", "COALESCE(file_name, file)", "created_at"),
     ("learning", "Office document", "office_docs", "file", "doc_no || ' ' || title", "created_at"),   # v0.8.70 (deleted documents have no file)

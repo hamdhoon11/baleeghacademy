@@ -1,5 +1,4 @@
-"""v0.8.90: the "All classes" permission (a teacher who is also the chairman). He reads every teacher's classes and test papers and comments on
-the papers; every change to a class that is not his is refused; without the permission nothing is different."""
+"""v0.8.90: the "All classes" permission (a teacher who is also the chairman). He reads every teacher's classes (not their test papers since v0.8.93); every change to a class that is not his is refused; without the permission nothing is different."""
 import datetime as dt, io, os, sqlite3, sys, tempfile, unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import settings_schema as SS
@@ -113,23 +112,13 @@ class V0890(unittest.TestCase):
     def bell(self, uid):
         return [r[0] for r in self.sql_("SELECT title FROM notifications WHERE user_id=? AND kind='test_paper' ORDER BY id", (uid,))]
 
-    def test_04_test_papers_read_and_comment_not_approve(self):
+    def test_04_test_papers_are_not_part_of_it(self):   # v0.8.93: only the teacher, the head teachers and the admins
         pid = self.paper(); u = f"/api/staff/papers/{pid}"
-        j = self.c.get("/api/staff/papers", headers=self.C).get_json()
-        self.assertEqual((j["sees_all"], j["can_review"]), (True, False)); self.assertIn(pid, [p["id"] for p in j["papers"]])
-        d = self.c.get(u, headers=self.C).get_json()
-        self.assertEqual([d[k] for k in ("can_decide", "can_upload", "can_edit", "can_delete")], [False] * 4)
-        r = self.c.get(f"{u}/files/{d['versions'][0]['id']}", headers=self.C); self.assertEqual(r.status_code, 200); r.close()
-        self.assertEqual(self.c.post(u + "/comments", json={"body": "Question 3 is too long"}, headers=self.C).status_code, 201)
-        self.assertIn("Comment on your test paper: Mid-term", self.bell(self.t1))
-        self.assertEqual(self.c.get(u, headers=self.T1).get_json()["comments"][0]["author"], "Chairman")
-        # the teacher answers: he is told, once, and so is the head teacher
-        self.assertEqual(self.c.post(u + "/comments", json={"body": "Shortened"}, headers=self.T1).status_code, 201)
-        self.assertEqual(self.bell(self.ch).count("Reply on test paper: Mid-term"), 1); self.assertIn("Reply on test paper: Mid-term", self.bell(self.hd))
-        for dec in ("approved", "changes"): self.assertEqual(self.c.post(u + "/comments", json={"body": "x", "decision": dec}, headers=self.C).status_code, 403)
-        self.assertEqual(self.c.patch(u, json={"title": "x"}, headers=self.C).status_code, 403); self.assertEqual(self.c.delete(u, headers=self.C).status_code, 403)
-        self.assertEqual(self.sql_("SELECT status FROM test_papers WHERE id=?", (pid,)), [("submitted",)])
-        self.assertEqual(self.c.get(u, headers=self.T2).status_code, 404)
+        vid = self.c.get(u, headers=self.T1).get_json()["versions"][0]["id"]
+        j = self.c.get("/api/staff/papers", headers=self.C).get_json(); self.assertFalse(j["sees_all"]); self.assertEqual((j["papers"], j["teachers"]), ([], []))
+        for p in (u, f"{u}/files/{vid}"): self.assertEqual(self.c.get(p, headers=self.C).status_code, 404, p)
+        self.assertEqual(self.c.post(u + "/comments", json={"body": "x"}, headers=self.C).status_code, 404)
+        self.assertEqual(self.c.get(u, headers=self.HD).status_code, 200)
 
     def test_05_opt_in_tab_and_taking_it_back(self):
         tabs = lambda who: self.c.post("/api/auth/login", json={"login": f"{who}@v90.test", "password": PW}).get_json()["user"]["tabs"]

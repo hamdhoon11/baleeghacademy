@@ -57,7 +57,7 @@ def register(app, c, manage, roster, batch_att):
             grade = s["grade"] if s else None
             out[sid][part].append({"id": x["id"], "title": x["title"], "max_points": x["max_points"], "due_date": x.get("due_date"), "grade": grade, "feedback": s["feedback"] if s else None,
                                    "status": "graded" if grade is not None else "submitted" if submitted else "pending"})
-        finals = {r["assignment_id"] for r in rows("SELECT assignment_id FROM final_tests WHERE batch_id=? AND assignment_id IS NOT NULL", (b["id"],))}
+        finals = {r["assignment_id"] for r in rows("SELECT assignment_id FROM (SELECT batch_id,assignment_id FROM final_tests UNION ALL SELECT batch_id,assignment_id FROM final_test_batches) f WHERE batch_id=? AND assignment_id IS NOT NULL", (b["id"],))}
         subs = {(r["assignment_id"], r["student_id"]): r for r in rows(
             f"SELECT s.assignment_id,s.student_id,s.grade,s.feedback,s.submitted_at FROM submissions s JOIN assignments a ON a.id=s.assignment_id WHERE a.batch_id=? AND s.student_id IN ({q(sids)})", (b["id"], *sids))}
         for a in rows("SELECT id,title,kind,result_part,max_points,due_date FROM assignments WHERE batch_id=? ORDER BY COALESCE(due_date,'9999-12-31'),id", (b["id"],)):
@@ -115,7 +115,7 @@ def register(app, c, manage, roster, batch_att):
             if not weights and not fin: out[b["id"]] = None; continue
             mine = work(b, [uid])[uid]
             r = result(weights, pm, mine)
-            hidden = {x["assignment_id"] for x in rows("SELECT assignment_id FROM final_tests WHERE batch_id=? AND assignment_id IS NOT NULL", (b["id"],))}
+            hidden = {x["assignment_id"] for x in rows("SELECT assignment_id FROM (SELECT batch_id,assignment_id FROM final_tests UNION ALL SELECT batch_id,assignment_id FROM final_test_batches) f WHERE batch_id=? AND assignment_id IS NOT NULL", (b["id"],))}
             show = lambda p: [i for i in mine[p] if i["grade"] is not None or p != "final_test" or i["id"] not in hidden]   # an approval that is still going on is not shown
             for x in r["parts"]: x["items"] = show(x["part"])
             out[b["id"]] = {"pass_mark": pm, "parts": r["parts"], "earned": r["earned"], "out_of": r["out_of"], "final": fin,

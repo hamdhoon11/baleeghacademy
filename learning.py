@@ -479,7 +479,7 @@ def register(app, c):
 
     def of_final_test(aid):
         """v0.8.86: a final test's gradebook entry. Its grades come from the approval steps in finalpapers.py and are changed only there."""
-        return one("SELECT id FROM final_tests WHERE assignment_id=?", (aid,)) is not None
+        return one("SELECT 1 AS x FROM (SELECT assignment_id FROM final_tests UNION ALL SELECT assignment_id FROM final_test_batches) f WHERE f.assignment_id=?", (aid,)) is not None   # v0.8.93: one entry for each batch of the test
     FINAL_MSG = "This is a final test. Its grades are given and approved in Final test."
 
     def points(v, mx):
@@ -623,7 +623,7 @@ def register(app, c):
         items = rows(f"{base} WHERE a.batch_id IN ({q}) ORDER BY COALESCE(a.due_date,'9999-12-31'),a.id DESC", ids)
         aids = [a["id"] for a in items]
         if aids and u["role"] == "student":
-            finals = {r["assignment_id"] for r in rows("SELECT assignment_id FROM final_tests WHERE assignment_id IS NOT NULL")}
+            finals = {r["assignment_id"] for r in rows("SELECT assignment_id FROM (SELECT assignment_id FROM final_tests UNION ALL SELECT assignment_id FROM final_test_batches) f WHERE assignment_id IS NOT NULL")}
             subs = {r["assignment_id"]: r for r in rows(f"SELECT assignment_id,id,submitted_at,is_late,grade,feedback,graded_at,text_answer,file_name,(file IS NOT NULL) AS has_file FROM submissions WHERE student_id=? AND assignment_id IN ({marks(len(aids))})", [u["id"], *aids])}
             items = [a for a in items if a["id"] not in finals or (subs.get(a["id"]) or {}).get("grade") is not None]   # a final test shows only with an approved grade
         elif aids:
@@ -764,7 +764,7 @@ def register(app, c):
         items = {b: [] for b in bids}
         for r in rows("SELECT a.batch_id,a.id,a.title,a.kind,COALESCE(a.result_part,a.kind) AS type,a.max_points,a.due_date,s.grade,s.feedback,s.is_late,(s.submitted_at IS NOT NULL) AS submitted "
                       f"FROM assignments a LEFT JOIN submissions s ON s.assignment_id=a.id AND s.student_id=? WHERE a.batch_id IN ({marks(len(bids))}) "
-                      "AND (s.grade IS NOT NULL OR NOT EXISTS (SELECT 1 FROM final_tests t WHERE t.assignment_id=a.id)) "
+                      "AND (s.grade IS NOT NULL OR NOT EXISTS (SELECT 1 FROM (SELECT assignment_id FROM final_tests UNION ALL SELECT assignment_id FROM final_test_batches) t WHERE t.assignment_id=a.id)) "
                       "ORDER BY COALESCE(a.due_date,'9999-12-31'),a.id", [uid, *bids]):
             r["status"] = "graded" if r["grade"] is not None else "submitted" if r["submitted"] else "pending"   # one definition of the student-facing status
             items[r.pop("batch_id")].append(r)

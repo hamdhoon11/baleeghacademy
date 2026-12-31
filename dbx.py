@@ -362,7 +362,9 @@ def init_schema(conn, base):
     upgrade_v0885(conn)   # v0.8.85: the position "invigilator"
     # v0.8.86: question paper, reading time, hand-in of scans, grading. Tests made before keep working as they did (0 = no reading time, no uploads)
     for tbl, cols in (("final_tests", (("paper_file", "TEXT"), ("paper_name", "TEXT"), ("reading_min", "INTEGER NOT NULL DEFAULT 0"), ("uploads", "INTEGER NOT NULL DEFAULT 0"), ("max_points", "INTEGER NOT NULL DEFAULT 100"), ("assignment_id", "INTEGER REFERENCES assignments(id)"))),
-                      ("final_test_students", (("wrote_at", "TEXT"), ("handin_extra", "INTEGER NOT NULL DEFAULT 0"), ("work", "TEXT"), ("handed_in_at", "TEXT"), ("grade", "REAL"), ("feedback", "TEXT"), ("graded_by", "INTEGER REFERENCES users(id)"), ("graded_at", "TEXT"), ("work_note", "TEXT"), ("check_state", "TEXT"), ("check_note", "TEXT")))):   # check_...: v0.8.92
+                      ("final_test_students", (("wrote_at", "TEXT"), ("handin_extra", "INTEGER NOT NULL DEFAULT 0"), ("work", "TEXT"), ("handed_in_at", "TEXT"), ("grade", "REAL"), ("feedback", "TEXT"), ("graded_by", "INTEGER REFERENCES users(id)"), ("graded_at", "TEXT"), ("work_note", "TEXT"), ("check_state", "TEXT"), ("check_note", "TEXT"),   # check_...: v0.8.92
+                                               ("batch_id", "INTEGER REFERENCES batches(id)"), ("paper_id", "INTEGER"))),   # v0.8.93: several batches and papers
+                      ("final_test_messages", (("batch_id", "INTEGER REFERENCES batches(id)"),))):
         have = conn.columns(tbl)
         for col, decl in cols:
             if col not in have: conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} {decl}")

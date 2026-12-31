@@ -132,8 +132,8 @@ ROLE_AREAS = {
 # "final_test" (admins; v0.8.85) sets up final tests, gives students access and lets the admin watch any test. Part of a full admin's
 # "everything". Students have the tab without an area: what opens a test is the access an admin gives for that test.
 # "hold_meetings" (admins, teachers; v0.8.87) sets up meetings. Everyone has the "meeting_room" tab and sees the meetings meant for them.
-# "all_classes" (teachers; v0.8.90) opens the All classes tab: every teacher's classes, to look at only (learning.reads_all), and every
-# teacher's test papers, to read and comment on (testpapers.py). Made for the chairman, who also teaches. Opt-in like "edit_grades". It needs
+# "all_classes" (teachers; v0.8.90) opens the All classes tab: every teacher's classes, to look at only (learning.reads_all). Since
+# v0.8.93 not the test papers of the Teachers' room (testpapers.may_see). Made for the chairman, who also teaches. Opt-in like "edit_grades". It needs
 # "classroom" too, and never gives student or teacher records, fees, finance or earnings.
 # READING the Notice board needs no area: the "posts" tab is open to everyone, like Home.
 OPT_IN = {"teacher": ("edit_grades", "cancel_class", "all_classes")}
