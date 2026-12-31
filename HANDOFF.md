@@ -661,3 +661,6 @@
 
 ## Done: v0.8.93 (see CHANGES-v0.8.93.md)
 - Final test: several batches (final_test_batches), further question papers (final_test_papers), teachers only with their own students. Test papers: testpapers.may_see(), without all_classes. Tests: test_v0893.py, e2e_v0893.py.
+
+## Done: v0.8.94 (see CHANGES-v0.8.94.md)
+- Test room voice: staff talk to each other privately or with everyone (final_test_staff, `staff` in monitor), students answer with Speak while someone talks to them. Tests: test_v0894.py, e2e_v0894.py.

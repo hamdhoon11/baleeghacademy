@@ -8,6 +8,10 @@ Who does what
   Teacher                    sees the tests of their own batches and who has access. Never the link. v0.8.91: may join the room of those tests to see,
                              listen, talk and write; time, ending, removing and letting in stay with the invigilator and the admins.
 
+Voice (v0.8.94). Staff in the room (invigilator, teacher, admin) are connected to each other and can talk privately, one to one; no student is part of
+that connection. "Talk to everyone" also reaches the other staff. A student can answer only while somebody of the staff talks to them.
+The voice goes from browser to browser like the camera. The page of each staff member is on record in final_test_staff while it is open.
+
 Question paper, hand-in and grading (v0.8.86): finalpapers.py.
 
 Several batches (v0.8.93). final_tests.batch_id is the first batch, final_test_batches holds the others; everybody shares the time and the room. A
@@ -63,7 +67,9 @@ MAX_FRAME = 60_000           # bytes of one still picture
 MAX_SIGNAL = 30_000
 CHECK_MIN = 30               # v0.8.92: a student who handed in may wait this long after the close for the invigilator to check the pages
 REDO_MIN = 5                 # and has at least this long when the pages are sent back
+STAFF_SECONDS = 30           # v0.8.94: a staff page not heard from for this long has left the room
 SIGNAL_SECONDS = 120         # connection notes older than this are useless
+STAFF_PEER = re.compile(r"v:(\d+):[A-Za-z0-9]{8,40}")
 CLIENT = re.compile(r"^[A-Za-z0-9]{8,40}$")
 ENROLLED = "('active','completed')"
 STUN = ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"]
@@ -207,7 +213,8 @@ def register(app, c, now, setting):
             else: db().execute("UPDATE final_test_students SET frame=NULL WHERE test_id=? AND student_id=?", (T["id"], r["student_id"]))
             done = True
         if done:
-            db().execute("DELETE FROM final_test_signals WHERE test_id=?", (T["id"],)); db().commit()
+            for t in ("signals", "staff"): db().execute(f"DELETE FROM final_test_{t} WHERE test_id=?", (T["id"],))
+            db().commit()
 
     def rules_of(T): return (T["rules"] or "").strip() or setting("final_test_rules")
 
@@ -412,7 +419,7 @@ def register(app, c, now, setting):
         if not T: return err("Final test not found", 404)
         if phase(clock(T)) in ("reading", "running", "handin"): return err("This test is running. End it first.", 409)
         papers.delete_files(T); entries = [b["assignment_id"] for b in batches(T) if b["assignment_id"]]
-        for t in ("files", "signals", "messages", "events", "students", "invigilators", "batches", "papers"): db().execute(f"DELETE FROM final_test_{t} WHERE test_id=?", (tid,))
+        for t in ("files", "signals", "staff", "messages", "events", "students", "invigilators", "batches", "papers"): db().execute(f"DELETE FROM final_test_{t} WHERE test_id=?", (tid,))
         db().execute("DELETE FROM final_tests WHERE id=?", (tid,))
         for a in entries:   # its results leave the gradebooks with it (the page says so before it asks)
             db().execute("DELETE FROM submissions WHERE assignment_id=?", (a,)); db().execute("DELETE FROM assignments WHERE id=?", (a,))
@@ -467,6 +474,19 @@ def register(app, c, now, setting):
         if s: db().execute(f"DELETE FROM final_test_signals WHERE id IN ({','.join('?' * len(s))})", [x["id"] for x in s])
         return [{"from": x["from_peer"], "kind": x["kind"], "data": x["data"]} for x in s]
 
+    def staff_in(tid, peer):
+        """v0.8.94: notes that this page is in the room, and answers with the other people of the staff who are. Commits when it writes."""
+        n = utcnow(); m = STAFF_PEER.fullmatch(peer)
+        if not m or int(m.group(1)) != g.user["id"]: return []
+        was = one("SELECT seen_at FROM final_test_staff WHERE test_id=? AND peer=?", (tid, peer))
+        if not was:
+            db().execute("DELETE FROM final_test_staff WHERE test_id=? AND seen_at<?", (tid, text(n - dt.timedelta(seconds=STAFF_SECONDS))))
+            db().execute("INSERT OR IGNORE INTO final_test_staff(test_id,peer,user_id,seen_at) VALUES(?,?,?,?)", (tid, peer, g.user["id"], text(n))); db().commit()
+        elif was["seen_at"] < text(n - dt.timedelta(seconds=8)):   # not at every question of the page
+            db().execute("UPDATE final_test_staff SET seen_at=? WHERE test_id=? AND peer=?", (text(n), tid, peer)); db().commit()
+        return rows("SELECT f.peer,u.id,u.full_name,u.role FROM final_test_staff f JOIN users u ON u.id=f.user_id WHERE f.test_id=? AND f.user_id<>? AND f.seen_at>=? AND u.is_active=1 ORDER BY u.full_name,f.peer",
+                    (tid, g.user["id"], text(n - dt.timedelta(seconds=STAFF_SECONDS))))
+
     def ice():
         out = [{"urls": STUN}]
         if setting("turn_url"): out.append({"urls": [u.strip() for u in setting("turn_url").split(",") if u.strip()], "username": setting("turn_username"), "credential": setting("turn_credential")})
@@ -491,6 +511,7 @@ def register(app, c, now, setting):
             s["online"] = s["status"] == "in" and (s["last_seen_at"] or "") >= seen
             k = clock(T, s); s["ends_at"], s["stage"], s["pages"] = ts(k["ends"]), phase(k, n), pages.get(s["id"], 0)
             for k in ("cam", "mic", "away", "hand", "late_ok"): s[k] = bool(s[k])
+        mates = staff_in(tid, peer)
         sig = take_signals(tid, peer) if peer.startswith(f"v:{g.user['id']}:") else []
         if sig: db().commit()
         after, aev = request.args.get("after", 0, type=int), request.args.get("after_event", 0, type=int)
@@ -501,7 +522,7 @@ def register(app, c, now, setting):
             mine_b = teaches(T)
             msgs = [m for m in msgs if (m["student_id"] in seen_ids if m["student_id"] else m["batch_id"] is None or m["batch_id"] in mine_b)]
             evs = [e for e in evs if not e["student_id"] or e["student_id"] in seen_ids]
-        return jsonify(test=card(T), now=ts(n), students=ss, messages=msgs, events=evs, signals=sig, ice=ice(), can_control=g.user["role"] != "teacher")
+        return jsonify(test=card(T), now=ts(n), students=ss, messages=msgs, events=evs, signals=sig, staff=mates, ice=ice(), can_control=g.user["role"] != "teacher")
 
     @app.post("/api/final-tests/<int:tid>/students/<int:sid>/action")
     @ROOM
@@ -710,7 +731,8 @@ def register(app, c, now, setting):
     @app.post("/api/final-tests/<int:tid>/signal")
     @BOTH
     def ft_signal(tid):
-        """Notes between one student's page and one invigilator's page. Each side can write only as itself and only to the other side."""
+        """Notes between one student's page and one staff page, or (v0.8.94) between two staff pages in the room. Everyone writes only as themselves, and a
+        student never to or about another student."""
         d = request.get_json(silent=True) or {}
         to, kind, data = str(d.get("to") or ""), d.get("kind"), d.get("data")
         if g.user["role"] == "student":
@@ -724,7 +746,10 @@ def register(app, c, now, setting):
             if not sit(tid): return err("Final test not found", 404)
             frm = str(d.get("peer") or "")
             m = re.fullmatch(r"s:(\d+)", to)
-            ok = re.fullmatch(rf"v:{g.user['id']}:[A-Za-z0-9]{{8,40}}", frm) and kind in ("want", "answer", "snap") and m and seat(tid, int(m.group(1)))[1]
+            ok = re.fullmatch(rf"v:{g.user['id']}:[A-Za-z0-9]{{8,40}}", frm)
+            if ok and STAFF_PEER.fullmatch(to):   # another member of the staff, who is in the room now
+                ok = kind in ("offer", "answer") and one("SELECT 1 AS x FROM final_test_staff WHERE test_id=? AND peer=? AND user_id<>? AND seen_at>=?", (tid, to, g.user["id"], text(utcnow() - dt.timedelta(seconds=STAFF_SECONDS))))
+            else: ok = ok and kind in ("want", "answer", "snap") and m and seat(tid, int(m.group(1)))[1]
         if not ok or (data is not None and (not isinstance(data, str) or len(data) > MAX_SIGNAL)): return err("Not allowed", 400)
         db().execute("DELETE FROM final_test_signals WHERE test_id=? AND at<?", (tid, text(utcnow() - dt.timedelta(seconds=SIGNAL_SECONDS))))
         db().execute("INSERT INTO final_test_signals(test_id,to_peer,from_peer,kind,data,at) VALUES(?,?,?,?,?,?)", (tid, to, frm, kind, data, text(utcnow()))); db().commit()
