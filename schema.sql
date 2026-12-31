@@ -1070,6 +1070,14 @@ CREATE TABLE IF NOT EXISTS final_test_signals (
   at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_final_test_signals ON final_test_signals(test_id, to_peer);
+-- v0.8.94: the pages of staff that are in the test room now, so that teacher, invigilator and admin can talk to each other
+CREATE TABLE IF NOT EXISTS final_test_staff (
+  test_id INTEGER NOT NULL REFERENCES final_tests(id),
+  peer TEXT NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  seen_at TEXT NOT NULL,
+  PRIMARY KEY (test_id, peer)
+);
 
 -- v0.8.87: Meeting room (meetings.py): meetings and orientations held inside the portal. Nothing said or shown is stored; messages and attendance are.
 CREATE TABLE IF NOT EXISTS meetings (

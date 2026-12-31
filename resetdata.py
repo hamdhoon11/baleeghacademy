@@ -47,7 +47,7 @@ LABELS = {"users": "Teacher and student accounts", "students": "Student profiles
           "course_result_parts": "How results are counted", "final_results": "Final results",   # v0.8.89
           "removal_requests": "Deletion and void requests",
           "final_tests": "Final tests", "final_test_invigilators": "Final test invigilators", "final_test_students": "Final test access",
-          "final_test_events": "Final test log", "final_test_messages": "Final test messages", "final_test_files": "Final test pages", "final_test_papers": "Final test question papers", "final_test_batches": "Batches of final tests", "final_test_signals": "Final test camera connections",
+          "final_test_events": "Final test log", "final_test_messages": "Final test messages", "final_test_files": "Final test pages", "final_test_papers": "Final test question papers", "final_test_batches": "Batches of final tests", "final_test_signals": "Final test camera connections", "final_test_staff": "Staff in a test room",
           "meetings": "Meetings", "meeting_hosts": "Meeting hosts", "meeting_people": "Meeting attendance", "meeting_messages": "Meeting messages", "meeting_signals": "Meeting connections"}   # v0.8.87   # v0.8.77
 
 

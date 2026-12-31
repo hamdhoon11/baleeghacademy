@@ -542,3 +542,7 @@ The batch's own teacher (area `classroom`) may use `GET /api/final-tests/<id>/mo
 ## v0.8.93: several batches and question papers in a final test
 
 `POST`/`PATCH /api/final-tests` take `batch_ids` (the other batches). Tests have `batches`. Admin: `POST /api/final-tests/<id>/question-papers` and `.../question-papers/<pid>` (multipart `label`, `file`, `test_url`), `DELETE .../question-papers/<pid>`, `POST .../assign-paper` `{paper_id, batch_id | student_ids}` (0 = main paper). Staff: `GET .../paper?paper_id=`. A teacher gets 404 for students of other batches. `GET /api/staff/papers`: own papers; head teachers also those of teachers who are not head teachers; admins all.
+
+## v0.8.94: voice between the staff of a test room
+
+`GET /api/final-tests/<id>/monitor?peer=` also answers `staff`: the other staff in the room now (`peer`, `id`, `full_name`, `role`). `POST .../signal` takes `offer` and `answer` from one staff page to another (`to` = their `peer`); 400 when that page is not in the room. Students never receive these.

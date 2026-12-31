@@ -79,7 +79,7 @@ function ftFields(o, x, bid) {
     + sel("ft_camera", "Camera", [["required", t("Required")], ["optional", t("Optional")], ["off", t("Off")]], x ? x.camera : "required")
     + sel("ft_embed", "Where the test opens", [["1", t("Inside the test area (best)")], ["0", t("In a new tab")]], x && !x.embed ? "0" : "1")
     + `<div class="full">${ftBox("ft_uploads", "Students write on paper and upload photos or scans of their pages in the hand-in time", x ? x.uploads : true)}</div>`
-    + `<div class="full">${ftBox("ft_mic", "Microphone on, so the invigilator can listen to a student", x ? x.mic : false)}</div>`
+    + `<div class="full">${ftBox("ft_mic", "Microphone always on, so the invigilator can listen to a student at any time. When off, students can still answer when someone talks to them.", x ? x.mic : false)}</div>`
     + `<fieldset class="full days"><legend>${t("Invigilators")}</legend>${o.invigilators.map(i => `<label><input type="checkbox" name="ft_inv" value="${i.id}"${x && x.invigilator_ids.includes(i.id) ? " checked" : ""}> <span dir="auto">${esc(i.full_name)}</span></label>`).join("") || `<span class="hint">${esc(t("No invigilator yet. Add one in People: Add person, role Invigilator."))}</span>`}</fieldset>`
     + `<label class="full">${t("Rules for this test")}<textarea id="ft_rules" rows="9" maxlength="4000" dir="auto">${esc(x ? x.rules : o.rules)}</textarea><span class="hint">${esc(t("One rule on each line. The standard rules can be changed in Settings, Final test."))}</span></label>`;
 }
@@ -287,10 +287,16 @@ const FT = (() => {
     l.scrollTop = l.scrollHeight; badge();
   }
 
+  // v0.8.94: each voice connection also has a data channel: who is talking to whom, and a student who answers. Faster than the notes over the server
+  const tell = (dc, o) => { if (dc && dc.readyState === "open") try { dc.send(JSON.stringify(o)); } catch (_) {} };
+  const heard = (dc, fn) => { dc.onmessage = e => { let d; try { d = JSON.parse(e.data); } catch (_) { return; } if (d && typeof d === "object") fn(d); }; };
+  const VOICE = {echoCancellation: true, noiseSuppression: true};
+  const openMic = async () => { try { return await navigator.mediaDevices.getUserMedia({audio: VOICE}); } catch (_) { throw new Error(t("The microphone is blocked. Allow it for this site in the browser's settings.")); } };
+
   // ===== student: rules and camera check =====
   async function check(id, title, cam, mic) {
     open("ft-check", title, `<div class="ft-card"><h1 dir="auto">${esc(title)}</h1><div class="ft-say" role="alert" hidden></div><h2>${t("1. Read the rules")}</h2><div class="ft-rbox" tabindex="0">${ftRules((S.ftRules || {})[id])}</div>
-      ${cam === "off" ? "" : `<h2>${t("2. Turn on your camera")}</h2><div class="ft-prev"><video playsinline autoplay muted hidden></video><p class="hint">${esc(t(mic ? "The browser asks to use your camera and microphone. Press Allow. Only the invigilator, your teacher and the academy's admins can see and hear you. Nothing is recorded." : "The browser asks to use your camera. Press Allow. Only the invigilator, your teacher and the academy's admins can see you. Nothing is recorded."))}</p></div><button class="btn" data-ft="cam">${t("Turn on camera")}</button>`}
+      ${cam === "off" ? "" : `<h2>${t("2. Turn on your camera")}</h2><div class="ft-prev"><video playsinline autoplay muted hidden></video><p class="hint">${esc(t(mic ? "The browser asks to use your camera and microphone. Press Allow. Only the invigilator, your teacher and the academy's admins can see and hear you. Nothing is recorded." : "The browser asks to use your camera. Press Allow. Only the invigilator, your teacher and the academy's admins can see you. Nothing is recorded."))}</p>${mic ? "" : `<p class="hint">${esc(t("Your microphone stays off. When the invigilator or your teacher talks to you, you can press Speak to answer."))}</p>`}</div><button class="btn" data-ft="cam">${t("Turn on camera")}</button>`}
       <label class="chk ft-ok"><input type="checkbox" id="ft_ok"> <span>${t("I have read the rules and I accept them.")}</span></label>
       <div class="rowflex"><button class="btn alt big" data-ft="go" disabled>${t("Enter the test area")}</button><button class="btn" data-ft="x">${t("Cancel")}</button></div></div>`);
     const r = R; Object.assign(r, {id, title, cam, mic});
@@ -314,7 +320,7 @@ const FT = (() => {
   // ===== student: the test area =====
   function room(o) {
     open("ft-stu", o.title, `<header class="ft-top"><div class="ft-ti"><b dir="auto">${esc(o.title)}</b><small class="ft-net">${t("Connecting…")}</small></div><div class="ft-clock" role="timer"><small></small><b>--:--</b></div></header>
-      <div class="ft-say msg" role="alert" hidden></div>
+      <div class="ft-say msg" role="alert" hidden></div><div class="ft-call" role="status" hidden><span dir="auto"></span><button class="btn" data-ft="speak" aria-pressed="false">🎙 ${t("Speak")}</button></div>
       <nav class="ft-tabs" hidden></nav><div class="ft-main"><div class="ft-wait" data-pane="wait"><p></p></div><div class="ft-paper" data-pane="paper" hidden><div class="ft-zoom"><button class="btn sm" data-ft="zoom" data-by="-1" aria-label="${esc(t("Smaller"))}">−</button><button class="btn sm" data-ft="zoom" data-by="1" aria-label="${esc(t("Larger"))}">+</button></div><div class="ft-sheet"></div></div><div class="ft-form" data-pane="form" hidden></div><div class="ft-up" data-pane="up" hidden></div><div class="ft-up" data-pane="done" hidden></div>${o.cam === "off" ? "" : `<div class="ft-self"><video playsinline autoplay muted aria-label="${esc(t("Your camera"))}"></video><span>${t("Camera is off")}</span></div>`}</div>${chatHtml()}
       <audio class="ft-voice" autoplay></audio>
       <footer class="ft-bot"><button class="btn sm" data-ft="hand" aria-pressed="false">✋ ${t("Raise hand")}</button><button class="btn sm" data-ft="chat">💬 ${t("Messages")} <span class="bdg ft-un" hidden></span></button>${o.cam === "off" ? "" : `<button class="btn sm" data-ft="cam" hidden>📷 ${t("Turn on camera")}</button>`}<button class="btn sm alt" data-ft="finish">${t("Finish")}</button></footer>`);
@@ -326,12 +332,13 @@ const FT = (() => {
     setCam(o.stream);
     const watchTracks = () => r.stream && r.stream.getTracks().forEach(x => ["ended", "mute", "unmute"].forEach(k => x.addEventListener(k, () => { if (r.live) r.poke(); })));
     watchTracks();
-    r.stop.push(() => { r.peers.forEach(p => p.pc.close()); if (r.stream) r.stream.getTracks().forEach(x => x.stop()); if (r.lock) r.lock.release().catch(() => {}); });
+    r.stop.push(() => { r.peers.forEach(p => p.pc.close()); if (r.stream) r.stream.getTracks().forEach(x => x.stop()); hush(); if (r.lock) r.lock.release().catch(() => {}); });
     // keep the phone's screen on; the browser drops this when the page is hidden, so ask again on return
     const wake = () => { if (navigator.wakeLock && !document.hidden) navigator.wakeLock.request("screen").then(l => { if (r.live) r.lock = l; else l.release(); }).catch(() => {}); };
     wake();
     // away = another tab or app. Typing inside the test (the frame) keeps the page's focus, so it does not count
-    const away = () => { if (r.newTab || !(r.embed || r.paperV) || !(["reading", "running"].includes(r.phase) || (r.phase === "handin" && !r.t.uploads))) return false; if (document.hidden) return true; if (document.hasFocus()) { r.blurAt = 0; return false; } r.blurAt = r.blurAt || Date.now(); return Date.now() - r.blurAt > 3000; };
+    const away = () => { if (r.asking && !document.hidden) return false;   // the browser's own question about the microphone
+      if (r.newTab || !(r.embed || r.paperV) || !(["reading", "running"].includes(r.phase) || (r.phase === "handin" && !r.t.uploads))) return false; if (document.hidden) return true; if (document.hasFocus()) { r.blurAt = 0; return false; } r.blurAt = r.blurAt || Date.now(); return Date.now() - r.blurAt > 3000; };
     listen(document, "visibilitychange", () => { if (!document.hidden) wake(); r.poke(); });
     listen(window, "beforeunload", e => { e.preventDefault(); e.returnValue = ""; });
     // v0.8.93: the paper is only for looking at: no save, print, copy or drag from this page (a screenshot cannot be stopped)
@@ -339,16 +346,41 @@ const FT = (() => {
     listen(document, "keydown", e => { if ((e.ctrlKey || e.metaKey) && ["s", "p"].includes(e.key.toLowerCase())) e.preventDefault(); });
 
     async function offer(peer, n) {   // an invigilator's page asked for the camera
-      const old = r.peers.get(peer); if (old) old.pc.close();
+      const old = r.peers.get(peer); if (old) { r.peers.delete(peer); old.pc.close(); mouth(); }
       if (!RTC() || !camOn()) return;
-      const pc = new RTCPeerConnection({iceServers: r.ice}); r.peers.set(peer, {pc, n});
+      const pc = new RTCPeerConnection({iceServers: r.ice}); const me = {pc, n, talk: null}; r.peers.set(peer, me);
+      const gone = () => { if (r.live && r.peers.get(peer) === me && me.talk) { me.talk = null; mouth(); } };   // they left: my microphone must not stay on
+      me.dc = pc.createDataChannel("talk"); me.dc.onclose = gone;
+      heard(me.dc, d => { if (!r.live || r.peers.get(peer) !== me) return; me.talk = ["one", "all"].includes(d.talk) ? d.talk : null; me.teacher = typeof d.teacher === "string" ? d.teacher : ""; mouth(); });
+      pc.onconnectionstatechange = () => { if (["failed", "closed"].includes(pc.connectionState)) gone(); };
       const v = pc.addTransceiver(r.stream.getVideoTracks()[0], {direction: "sendonly", streams: [r.stream]}), a = r.stream.getAudioTracks()[0];
-      pc.addTransceiver(a || "audio", {direction: a ? "sendrecv" : "recvonly", streams: a ? [r.stream] : []});
+      me.snd = pc.addTransceiver(a || "audio", {direction: "sendrecv", streams: [r.stream]}).sender;   // without a microphone: silent until the student answers
       pc.ontrack = e => { const el = q(".ft-voice"); if (e.track.kind !== "audio" || !el) return; el.srcObject = new MediaStream([...(el.srcObject ? el.srcObject.getTracks().filter(x => x.readyState === "live") : []), e.track]); el.play().catch(() => {}); };
       await pc.setLocalDescription(await pc.createOffer()); await gathered(pc);
       if (!r.live || r.peers.get(peer).pc !== pc) return;
       try { const p = v.sender.getParameters(); if (p.encodings && p.encodings[0]) { p.encodings[0].maxBitrate = 180000; await v.sender.setParameters(p); } } catch (_) {}
       await api(base + "/signal", "POST", {client: r.client, to: peer, kind: "offer", data: JSON.stringify({n, sdp: pc.localDescription.sdp})});
+    }
+    // v0.8.94: answering. The microphone goes only to the people who talk to this student now, and is off again when they stop.
+    // In a test with "microphone always on" it is connected already; then a private talk needs no button.
+    function hush() { if (r.say) { r.say.getTracks().forEach(x => x.stop()); r.say = null; } r.speak = false; }
+    function mouth() {
+      const c = [...r.peers.values()].filter(p => p.talk); if (!c.length) hush();
+      const own = micOn() ? r.stream.getAudioTracks()[0] : null, extra = r.speak && r.say ? r.say.getAudioTracks()[0] : null;
+      r.peers.forEach(p => { const tr = own || (p.talk && extra) || null; if (p.snd && p.snd.track !== tr) p.snd.replaceTrack(tr).catch(() => {}); tell(p.dc, {speak: !!(p.talk && r.speak)}); });
+      const box = q(".ft-call"); if (!box) return; box.hidden = !c.length; if (!c.length) return;
+      const p = c.find(x => x.talk === "one") || c[0], one = p.talk === "one", b = box.querySelector("button"), open = one && !!own;
+      box.querySelector("span").textContent = "🔊 " + t(open ? "{who} is talking to you. Your microphone is on: you can answer." : r.speak ? "Your microphone is on. {who} hears you." : one ? "{who} is talking to you. Press Speak to answer." : "{who} is talking to everyone. Press Speak to answer.").replace("{who}", () => p.teacher || t("The invigilator"));
+      b.hidden = open; b.setAttribute("aria-pressed", !!r.speak); b.textContent = "🎙 " + t(r.speak ? "Stop speaking" : "Speak");
+    }
+    async function speak() {
+      if (r.speak) { hush(); return mouth(); }
+      if (!micOn()) {
+        let s; r.asking = true; try { s = await openMic(); } finally { r.asking = false; r.blurAt = 0; }
+        if (!r.live || ![...r.peers.values()].some(p => p.talk)) return s.getTracks().forEach(x => x.stop());
+        r.say = s; s.getAudioTracks()[0].onended = () => { if (r.live && r.say === s) { hush(); mouth(); } };
+      }
+      r.speak = true; mouth();
     }
     async function signal(s) {
       let d = {}; try { d = JSON.parse(s.data || "{}"); } catch (_) {}
@@ -473,7 +505,7 @@ const FT = (() => {
       else if (at[1] === k.closes_at && !r.upSaid) { r.upSaid = true; say(t("The time is up. Press Submit in the test now, then press Finish."), "err", 0); } else if (at[1] === k.ends_at) r.upSaid = false;
     });
     q(".ft-cf").onsubmit = async e => { e.preventDefault(); const v = val("ft_msg"); if (!v) return; try { await api(base + "/messages", "POST", {client: r.client, body: v}); if (r.live) { $("#ft_msg").value = ""; r.poke(); } } catch (x) { if (r.live) say(x.message, "err"); } };
-    r.on = {chat: toggleChat, pane: d => pane(d.p),
+    r.on = {chat: toggleChat, speak, pane: d => pane(d.p),
       zoom: d => { r.zoom = Math.max(50, Math.min(300, (r.zoom || 100) + 25 * d.by)); q(".ft-paper .ft-sheet").style.width = r.zoom + "%"; },
       unpage: async d => { if (!await ui.confirm(t("Remove this page?"), {okText: t("Remove"), danger: true}) || !r.live) return; const x = await api(`${base}/files/${d.f}?client=${r.client}`, "DELETE"); if (r.live) { r.files = x.files; uploads(x.files); } },
       hand: (d, b) => { r.hand = r.handSet = !r.hand; b.setAttribute("aria-pressed", r.hand); r.poke(); },
@@ -509,13 +541,20 @@ const FT = (() => {
     const run = j0.can_control;   // false for a teacher (v0.8.91): in the room to see and talk, not to run the test
     open("ft-inv", j0.test.title, `<header class="ft-top"><div class="ft-ti"><b dir="auto">${esc(j0.test.title)}</b><small>${esc(j0.test.course_name)} · ${esc(j0.test.batch_code)} · <span class="ft-net"></span></small></div><div class="ft-clock" role="timer"><small></small><b>--:--</b></div>
         <div class="ft-tools"><button class="btn sm" data-ft="talk" aria-pressed="false">🎙 ${t("Talk to everyone")}</button><button class="btn sm" data-ft="chat">💬 ${t("Messages")} <span class="bdg ft-un" hidden></span></button>${run ? `<button class="btn sm" data-ft="time">⏱ ${t("Add time")}</button><button class="btn sm danger" data-ft="end">${t("End the test")}</button>` : ""}<button class="btn sm alt" data-ft="x">${t("Leave the room")}</button></div></header>
-      <div class="ft-say msg" role="alert" hidden></div><div class="ft-body"><div class="ft-left"><div class="ft-nobody msg warn" hidden></div><div class="ft-grid"></div><section class="ft-rest"></section></div><section class="ft-side"><h2>${t("What is happening")}</h2><ul class="ft-log" aria-live="polite"></ul></section></div>
+      <div class="ft-mates" role="group" aria-label="${esc(t("Staff in the room"))}"></div><div class="ft-say msg" role="alert" hidden></div><div class="ft-body"><div class="ft-left"><div class="ft-nobody msg warn" hidden></div><div class="ft-grid"></div><section class="ft-rest"></section></div><section class="ft-side"><h2>${t("What is happening")}</h2><ul class="ft-log" aria-live="polite"></ul></section></div>
       ${chatHtml(`<label class="sr-only" for="ft_to">${t("To")}</label><select id="ft_to"><option value="">${t("To everyone")}</option></select>`)}`);
-    const r = Object.assign(R, {id, tiles: new Map(), talk: null, mic: null, lastEvent: 0});
-    r.stop.push(() => { r.tiles.forEach(drop); if (r.mic) r.mic.getTracks().forEach(x => x.stop()); });
-    const sig = (sid, kind, data) => api(base + "/signal", "POST", {peer, to: "s:" + sid, kind, data: data && JSON.stringify(data)});
-    const voice = k => { const tr = r.mic && (r.talk === "all" || r.talk === k.id) ? r.mic.getAudioTracks()[0] : null; if (k.snd) k.snd.replaceTrack(tr).catch(() => {}); };
-    function drop(k) { if (k.pc) { k.pc.onconnectionstatechange = null; k.pc.close(); } k.pc = null; k.snd = null; k.state = ""; if (k.url) { URL.revokeObjectURL(k.url); k.url = null; } }
+    const r = Object.assign(R, {id, tiles: new Map(), mates: new Map(), talk: null, mic: null, lastEvent: 0});
+    r.stop.push(() => { r.tiles.forEach(drop); r.mates.forEach(hang); if (r.mic) r.mic.getTracks().forEach(x => x.stop()); });
+    const note = (to, kind, data) => api(base + "/signal", "POST", {peer, to, kind, data: data && JSON.stringify(data)});
+    const sig = (sid, kind, data) => note("s:" + sid, kind, data);
+    // v0.8.94: r.talk = null, "all", a student's id, or the page of one member of the staff ("v:..."): then no student gets the voice
+    const line = who => r.talk === "all" ? "all" : r.talk === who ? "one" : null;
+    const myTrack = who => r.mic && line(who) ? r.mic.getAudioTracks()[0] : null;
+    const tellK = k => tell(k.dc, {talk: r.mic ? line(k.id) : null, teacher: S.user.role === "teacher" ? S.user.full_name : ""});
+    // the sound of one student: Listen, or their answer while I talk to them
+    const ears = k => { const v = k.el.querySelector("video"), on = !!(k.hear || (line(k.id) && k.speak) || (line(k.id) === "one" && k.s && k.s.mic)); if (v.muted === on) { v.muted = !on; if (on && v.srcObject) v.play().catch(() => {}); } };
+    const voice = k => { if (k.snd) k.snd.replaceTrack(myTrack(k.id)).catch(() => {}); };
+    function drop(k) { if (k.pc) { k.pc.onconnectionstatechange = null; k.pc.close(); } k.pc = null; k.snd = null; k.dc = null; k.speak = false; k.state = ""; if (k.url) { URL.revokeObjectURL(k.url); k.url = null; } }
     // one student's camera: ask -> the student's page sends an offer -> answer -> live. Not live after 8 s: also ask for still pictures; ask again later.
     async function link(k, s) {
       const T0 = Date.now();
@@ -537,11 +576,67 @@ const FT = (() => {
         else if (c === "failed") { drop(k); k.first = 0; } else if (c === "disconnected") k.lost = setTimeout(() => { if (k.pc === pc && pc.connectionState !== "connected") { drop(k); k.first = 0; } }, 6000);
         paint(k);
       };
+      pc.ondatachannel = e => { if (k.pc !== pc) return; k.dc = e.channel; k.dc.onopen = () => tellK(k); tellK(k); heard(k.dc, d => { if (!r.live || k.pc !== pc) return; k.speak = d.speak === true; paint(k); }); };
       await pc.setRemoteDescription({type: "offer", sdp: d.sdp});
-      const a = pc.getTransceivers().find(z => z.receiver.track.kind === "audio"); if (a) { a.direction = r.t.mic ? "sendrecv" : "sendonly"; k.snd = a.sender; voice(k); }
+      const a = pc.getTransceivers().find(z => z.receiver.track.kind === "audio"); if (a) { a.direction = "sendrecv"; k.snd = a.sender; voice(k); }
       await pc.setLocalDescription(await pc.createAnswer()); await gathered(pc);
       if (r.live && k.pc === pc) await sig(k.id, "answer", {n: d.n, sdp: pc.localDescription.sdp});
     }
+    // ---- v0.8.94: the voice between the staff in the room. Of two pages the one whose name comes first calls, the other answers.
+    const MATE = {admin: "Admin", teacher: "Teacher", invigilator: "Invigilator"};
+    function hang(m) { clearTimeout(m.lost); if (m.pc) { m.pc.onconnectionstatechange = null; m.pc.close(); } m.pc = m.dc = m.snd = null; m.state = ""; m.says = null; }
+    const voiceM = m => { if (m.snd) m.snd.replaceTrack(myTrack(m.peer)).catch(() => {}); };
+    const tellM = m => tell(m.dc, {talk: r.mic ? line(m.peer) : null});
+    function wire(m) {
+      hang(m); const pc = m.pc = new RTCPeerConnection({iceServers: r.ice});
+      pc.ontrack = e => { m.au.srcObject = new MediaStream([e.track]); m.au.play().catch(() => {}); };
+      const lost = () => { if (r.live && m.pc === pc) { hang(m); drawMates(); } };
+      pc.onconnectionstatechange = () => {
+        if (!r.live || m.pc !== pc) return; const c = pc.connectionState; clearTimeout(m.lost);
+        if (c === "connected") { m.state = "live"; m.tries = 0; } else if (c === "failed") return lost(); else if (c === "disconnected") m.lost = setTimeout(lost, 6000);
+        drawMates();
+      };
+      m.hook = dc => { m.dc = dc; dc.onopen = () => tellM(m); tellM(m); dc.onclose = lost;
+        heard(dc, d => {
+          if (!r.live || m.pc !== pc) return; const was = m.says; m.says = ["one", "all"].includes(d.talk) ? d.talk : null; drawMates();
+          if (m.says && m.says !== was) say(t(m.says === "one" ? "{who} is talking to you privately. Students do not hear it." : "{who} is talking to everyone.").replace("{who}", () => m.name) + (m.au.paused ? " " + t("Tap anywhere to turn the sound on.") : ""), "ok", 8000);
+        }); };
+      return pc;
+    }
+    async function dial(m) {
+      const T0 = Date.now(); if (!RTC() || m.state === "live" || peer > m.peer) return;
+      if (m.state && T0 - m.askAt < (m.tries < 3 ? 15000 : 60000)) return;
+      const pc = wire(m), n = m.n = rid(); m.state = "ask"; m.askAt = T0; m.tries = (m.tries || 0) + 1;
+      m.hook(pc.createDataChannel("talk")); m.snd = pc.addTransceiver("audio", {direction: "sendrecv"}).sender; voiceM(m);
+      await pc.setLocalDescription(await pc.createOffer()); await gathered(pc);
+      if (r.live && m.pc === pc) await note(m.peer, "offer", {n, sdp: pc.localDescription.sdp});
+    }
+    async function onMate(x) {
+      const m = r.mates.get(x.from); let d; try { d = JSON.parse(x.data); } catch (_) { return; } if (!m || !d || !RTC()) return;
+      if (x.kind === "answer") { if (m.pc && m.n === d.n && m.pc.signalingState === "have-local-offer") await m.pc.setRemoteDescription({type: "answer", sdp: d.sdp}); return; }
+      if (x.kind !== "offer" || peer < m.peer) return;
+      const pc = wire(m); m.state = "ask"; m.askAt = Date.now(); pc.ondatachannel = e => { if (m.pc === pc) m.hook(e.channel); };
+      await pc.setRemoteDescription({type: "offer", sdp: d.sdp});
+      const a = pc.getTransceivers().find(z => z.receiver.track.kind === "audio"); if (a) { a.direction = "sendrecv"; m.snd = a.sender; voiceM(m); }
+      await pc.setLocalDescription(await pc.createAnswer()); await gathered(pc);
+      if (r.live && m.pc === pc) await note(m.peer, "answer", {n: d.n, sdp: pc.localDescription.sdp});
+    }
+    async function mates(list) {
+      const here = new Set(list.map(x => x.peer));
+      list.forEach(x => { let m = r.mates.get(x.peer); if (!m) { m = {peer: x.peer, state: "", first: Date.now(), au: document.createElement("audio")}; m.au.autoplay = true; r.el.appendChild(m.au); r.mates.set(x.peer, m); } Object.assign(m, {id: x.id, name: x.full_name, role: x.role}); });
+      r.mates.forEach((m, p) => { if (!here.has(p) && m.state !== "live") { hang(m); m.au.remove(); r.mates.delete(p); } });
+      if (r.talk && r.talk !== "all" && !r.mates.has(r.talk) && !r.tiles.has(r.talk)) await talk(null);   // the person I talk to has left: my microphone goes off
+      await Promise.all([...r.mates.values()].map(m => dial(m).catch(e => { console.warn("staff voice", e); })));
+      if (r.live) drawMates();
+    }
+    function drawMates() {
+      const all = [...r.mates.values()], list = all.filter(m => m.state === "live" || !all.some(z => z !== m && z.id === m.id && (z.state === "live" || z.first > m.first)));   // someone who reloaded is there once
+      const html = list.length ? `<small>${t("In the room:")}</small>` + list.map(m => { const on = r.talk === m.peer, live = m.state === "live";
+        return `<span class="ft-mate${m.says ? " on" : ""}"><span><b dir="auto">${esc(m.name)}</b> <small>${t(MATE[m.role] || "Staff")}</small></span>${m.says ? tag("🔊 " + t(m.says === "one" ? "Talking to you" : "Talking to everyone"), "ok") : ""}<button class="btn sm" data-ft="mate" data-p="${esc(m.peer)}" aria-pressed="${on}"${live || on ? "" : " disabled"}>🎙 ${t(on ? "Stop talking" : !live ? (!RTC() || Date.now() - m.first > 40000 ? "Cannot connect" : "Connecting…") : m.says ? "Answer privately" : "Talk privately")}</button></span>`; }).join("")
+        : `<small>${t(run ? "No teacher or admin is in the room now." : "The invigilator is not in the room now.")}</small>`;
+      if (r.matesHtml !== html) { const f = document.activeElement, p = f && f.dataset && f.dataset.ft === "mate" ? f.dataset.p : null; r.matesHtml = html; q(".ft-mates").innerHTML = html; if (p) { const b = [...q(".ft-mates").querySelectorAll("button")].find(z => z.dataset.p === p); if (b) b.focus(); } }
+    }
+    listen(r.el, "click", () => r.mates.forEach(m => { if (m.au.srcObject && m.au.paused) m.au.play().catch(() => {}); }));   // a phone may hold sound back until the first tap
     function tile(s) {
       const el = document.createElement("article"); el.className = "ft-tile"; el.dataset.s = s.id;
       el.innerHTML = `<div class="ft-pic"><video playsinline autoplay muted></video><img alt="" hidden><p class="ft-no"></p><span class="ft-badge"></span></div><div class="ft-nm"><b dir="auto">${esc(s.full_name)}</b>${s.batch_code || s.paper ? `<small class="ft-of hint" dir="auto"></small>` : ""}<span class="ft-fl"></span></div>
@@ -555,9 +650,9 @@ const FT = (() => {
       e(".ft-no").textContent = live || still ? "" : t(!s.online ? "No connection" : r.t.camera === "off" ? "Camera not used" : !s.cam ? "Camera is off" : "Connecting to the camera…");
       const of = e(".ft-of"); if (of) of.textContent = [s.batch_code, s.paper && "📄 " + s.paper].filter(Boolean).join(" · ");
       e(".ft-badge").textContent = live ? "● " + t("Live") : still ? t("Still picture") : ""; e(".ft-badge").classList.toggle("on", live);
-      e(".ft-fl").innerHTML = (s.check_state === "waiting" ? (run ? `<button class="btn sm alt ft-chk" data-ft="pages" data-s="${s.id}">📄 ${esc(t("Check the pages ({n})").replace("{n}", s.pages))}</button> ` : tag(t("Handed in, being checked"), "warn") + " ") : s.check_state === "ok" ? tag("✓ " + t("Checked, may finish"), "ok") + " " : s.check_state === "back" ? tag(t("Sent back"), "bad") + " " : "") + (s.hand ? `<button class="tag warn ft-hand" data-ft="handdown" data-s="${s.id}">✋ ${t("Hand up")}</button> ` : "") + (s.away ? tag(t("Left the page"), "bad") + " " : "") + (s.away_count ? `<span class="tag" title="${esc(t("Times the student left the test page"))}">↗ ${s.away_count}</span> ` : "") + (s.extra_min + s.handin_extra ? tag("+" + (s.extra_min + s.handin_extra)) : "") + (r.t.uploads && s.stage === "handin" && !["waiting", "ok"].includes(s.check_state) ? " " + tag(`${t("Handing in")}: ${t("Pages: {n}").replace("{n}", s.pages)}`, "ok") : "");
+      e(".ft-fl").innerHTML = (s.check_state === "waiting" ? (run ? `<button class="btn sm alt ft-chk" data-ft="pages" data-s="${s.id}">📄 ${esc(t("Check the pages ({n})").replace("{n}", s.pages))}</button> ` : tag(t("Handed in, being checked"), "warn") + " ") : s.check_state === "ok" ? tag("✓ " + t("Checked, may finish"), "ok") + " " : s.check_state === "back" ? tag(t("Sent back"), "bad") + " " : "") + (k.speak ? tag("🎙 " + t("Speaking"), "ok") + " " : "") + (s.hand ? `<button class="tag warn ft-hand" data-ft="handdown" data-s="${s.id}">✋ ${t("Hand up")}</button> ` : "") + (s.away ? tag(t("Left the page"), "bad") + " " : "") + (s.away_count ? `<span class="tag" title="${esc(t("Times the student left the test page"))}">↗ ${s.away_count}</span> ` : "") + (s.extra_min + s.handin_extra ? tag("+" + (s.extra_min + s.handin_extra)) : "") + (r.t.uploads && s.stage === "handin" && !["waiting", "ok"].includes(s.check_state) ? " " + tag(`${t("Handing in")}: ${t("Pages: {n}").replace("{n}", s.pages)}`, "ok") : "");
       k.el.classList.toggle("alert", !!(s.away || !s.online || (r.t.camera === "required" && !s.cam && !(r.t.uploads && s.stage === "handin")))); k.el.classList.toggle("hand", s.hand || s.check_state === "waiting"); k.el.classList.toggle("chk", s.check_state === "waiting");
-      e("[data-ft=hear]").hidden = !live || !s.mic; e("[data-ft=say1]").hidden = !live;
+      e("[data-ft=hear]").hidden = !live || !s.mic; e("[data-ft=say1]").hidden = !live; ears(k);
     }
     async function still(k) {
       if (k.state === "live" || !k.s.frame_at || k.frameAt === k.s.frame_at) return;
@@ -581,24 +676,26 @@ const FT = (() => {
       addMsgs(j.messages, m => ({me: !!m.from_staff, who: m.from_staff ? `${m.author || t("Invigilator")} → ${m.student || t("everyone")}` : m.student || ""}));
       r.primed = true;
       if (run) q("[data-ft=end]").hidden = !["reading", "running"].includes(r.t.phase); if (run) q("[data-ft=time]").hidden = ["handin", "over"].includes(r.t.phase);
-      if (r.t.camera !== "off") { await Promise.all(j.signals.filter(x => x.kind === "offer").map(x => onOffer(x).catch(e => console.warn("camera link", e)))); await Promise.all([...r.tiles.values()].map(k => link(k, k.s))); }
+      await mates(j.staff || []); if (!r.live) return;
+      await Promise.all(j.signals.filter(x => x.from[0] === "v").map(x => onMate(x).catch(e => console.warn("staff voice", e))));
+      if (r.t.camera !== "off") { await Promise.all(j.signals.filter(x => x.kind === "offer" && x.from[0] === "s").map(x => onOffer(x).catch(e => console.warn("camera link", e)))); await Promise.all([...r.tiles.values()].map(k => link(k, k.s))); }
       await Promise.all([...r.tiles.values()].map(k => still(k).catch(() => {})));
     }
     r.failed = () => { q(".ft-net").textContent = t("No connection. Trying again…"); };
     let first = j0;
     loop(async () => { const j = first || await api(`${base}/monitor?peer=${encodeURIComponent(peer)}&after=${r.after || 0}&after_event=${r.lastEvent}`); first = null; if (r.live) await show(j); },
-      () => [...r.tiles.values()].some(k => k.state === "ask" && Date.now() - k.askAt < 12000) ? 1200 : 3000);
+      () => [...r.tiles.values(), ...r.mates.values()].some(k => k.state === "ask" && Date.now() - k.askAt < 12000) ? 1200 : 3000);
     every(500, () => { if (!r.t) return; const k = r.t, n = now(), c = q(".ft-clock"), at = n < k.starts_at * 1000 ? ["Starts in", k.starts_at] : n < k.writes_at * 1000 && n < k.ends_at * 1000 ? ["Reading time. Writing starts in", k.writes_at] : n < k.ends_at * 1000 ? ["Time remaining", k.ends_at] : n < k.closes_at * 1000 ? ["Handing in. Closes in", k.closes_at] : r.tiles.size ? ["Waiting for your check", 0] : ["The test is over", 0];
       c.querySelector("small").textContent = t(at[0]); c.querySelector("b").textContent = at[1] ? ftLeft(at[1] * 1000 - n) : r.tiles.size ? r.tiles.size : "00:00"; c.classList.toggle("low", at[1] === k.ends_at && k.ends_at * 1000 - n < 300000); });
     listen(window, "beforeunload", e => { if (r.t && ["reading", "running", "handin"].includes(r.t.phase)) { e.preventDefault(); e.returnValue = ""; } });
     const nameOf = d => (r.tiles.get(+d.s) || {s: {}}).s.full_name || "";
     async function talk(who) {
-      if (r.talk === who) r.talk = null;
-      else { if (!r.mic) { try { r.mic = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}}); } catch (_) { throw new Error(t("The microphone is blocked. Allow it for this site in the browser's settings.")); } if (!r.live) return r.mic.getTracks().forEach(x => x.stop()); } r.talk = who; }
-      r.tiles.forEach(voice);
+      if (r.talk === who) who = null;
+      if (who && !r.mic) { const s = await openMic(); if (!r.live || r.mic) s.getTracks().forEach(x => x.stop()); else r.mic = s; if (!r.live) return; }
+      r.talk = who; if (!who && r.mic) { r.mic.getTracks().forEach(x => x.stop()); r.mic = null; }
+      r.tiles.forEach(k => { voice(k); tellK(k); ears(k); }); r.mates.forEach(m => { voiceM(m); tellM(m); }); drawMates();
       q("[data-ft=talk]").setAttribute("aria-pressed", r.talk === "all"); r.tiles.forEach(k => k.el.querySelector("[data-ft=say1]").setAttribute("aria-pressed", r.talk === k.id));
-      if (r.talk) say(t(r.talk === "all" ? "Your microphone is on. Students with a live picture hear you. Press again to stop." : "Your microphone is on for this student only. Press again to stop."), "ok", 6000);
-      else { r.mic.getTracks().forEach(x => x.stop()); r.mic = null; }
+      if (r.talk) say(t(r.talk === "all" ? "Your microphone is on. Students with a live picture and the staff in the room hear you. A student can press Speak to answer you. Press again to stop." : r.mates.has(r.talk) ? "Your microphone is on for {who} only. Students do not hear you. Press again to stop." : "Your microphone is on for this student only, and the student can answer you. Press again to stop.").replace("{who}", () => r.mates.get(r.talk).name), "ok", 6000);
     }
     const addTime = async (title, url, body) => { const v = await ui.form(title, [{id: "m", label: t("Minutes to add"), type: "number", required: true, min: 1, max: 120, value: 5}], {okText: t("Add time")}); if (!v || !r.live) return; await api(url, "POST", {...body, minutes: +v.m}); r.poke(); };
     q(".ft-cf").onsubmit = async e => { e.preventDefault(); const v = val("ft_msg"); if (!v) return; try { await api(base + "/messages", "POST", {body: v, student_id: +$("#ft_to").value || null}); if (r.live) { $("#ft_msg").value = ""; r.poke(); } } catch (x) { if (r.live) say(x.message, "err"); } };
@@ -615,14 +712,14 @@ const FT = (() => {
       el.querySelector("[data-a=back]").onclick = async e => { const b = e.currentTarget, why = await ui.ask(t("Send back to the student"), {label: t("What should the student do? For example: page 2 is not clear, take it again."), required: true, okText: t("Send back")}); if (why && el.isConnected) await act(b, {action: "pages_back", reason: why}); };
       for (const [i, f] of list.entries()) { const z = el.querySelectorAll(".ft-sheet")[i]; try { const b = await ftBlob(`${base}/files/${f.id}`); if (!el.isConnected) return; z.innerHTML = ""; await ftDraw(z, b); } catch (x) { if (el.isConnected) z.innerHTML = `<p class="msg err">${esc(x.message)}</p>`; } }
     }
-    r.on = {chat: toggleChat, talk: () => talk("all"), pages: d => { pages(+d.s).catch(x => { if (r.live) say(x.message, "err"); }); }, say1: d => talk(+d.s),
+    r.on = {chat: toggleChat, talk: () => talk("all"), pages: d => { pages(+d.s).catch(x => { if (r.live) say(x.message, "err"); }); }, say1: d => talk(+d.s), mate: d => talk(d.p),
       x: async () => { if (r.t && ["reading", "running"].includes(r.t.phase) && !await ui.confirm(t("Leave while the test is running? Students stay in the test, but you no longer see them."), {okText: t("Leave the room")})) return; leave(); },
       end: async () => { if (!await ui.confirm(t("End the test for everyone now? Students get {n} minutes to hand in.").replace("{n}", r.t.handin_min), {danger: true, okText: t("End the test")}) || !r.live) return; await api(base + "/end", "POST"); r.poke(); },
       time: () => addTime(t("Add time for everyone"), base + "/add-time", {}), time1: d => addTime(`${t("Add time")}: ${nameOf(d)}`, `${base}/students/${d.s}/action`, {action: "add_time"}),
       to: d => { if (q(".ft-chat").hidden) toggleChat(); $("#ft_to").value = d.s; $("#ft_msg").focus(); },
       handdown: async d => { await api(`${base}/students/${d.s}/action`, "POST", {action: "hand_down"}); r.poke(); },
       big: (d, b) => { const k = r.tiles.get(+d.s), on = !k.el.classList.contains("big"); r.tiles.forEach(z => { z.el.classList.remove("big"); z.el.querySelector("[data-ft=big]").textContent = t("Enlarge"); }); k.el.classList.toggle("big", on); b.textContent = t(on ? "Make smaller" : "Enlarge"); },
-      hear: (d, b) => { const v = r.tiles.get(+d.s).el.querySelector("video"), on = v.muted; r.tiles.forEach(z => { z.el.querySelector("video").muted = true; z.el.querySelector("[data-ft=hear]").setAttribute("aria-pressed", "false"); }); v.muted = !on; b.setAttribute("aria-pressed", on); },
+      hear: d => { const k = r.tiles.get(+d.s), on = !k.hear; r.tiles.forEach(z => { z.hear = z === k && on; ears(z); z.el.querySelector("[data-ft=hear]").setAttribute("aria-pressed", z.hear); }); },
       rm: async d => { const why = await ui.ask(`${t("Remove from the test")}: ${nameOf(d)}`, {label: t("Reason"), required: true, danger: true, okText: t("Remove")}); if (!why || !r.live) return; await api(`${base}/students/${d.s}/action`, "POST", {action: "remove", reason: why}); r.poke(); },
       let: async d => { await api(`${base}/students/${d.s}/action`, "POST", {action: "allow"}); r.poke(); }};
   }
