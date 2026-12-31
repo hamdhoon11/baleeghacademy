@@ -10,6 +10,10 @@ Who does what
 
 Question paper, hand-in and grading (v0.8.86): finalpapers.py.
 
+Several batches (v0.8.93). final_tests.batch_id is the first batch, final_test_batches holds the others; everybody shares the time and the room. A
+student takes the test with ONE batch (final_test_students.batch_id): that batch's teacher watches and grades them and its gradebook gets the grade.
+A teacher sees and reaches only the students of their own batches, everywhere (own()). Papers: paper_of().
+
 Times. Everyone has the same start and end: start (+ reading time when there is a question paper), then the length + time added for everyone (+ time added for that student). Entering late gives no
 extra time. The area opens `early_min` before the start; nobody new enters later than `late_min` after it (the invigilator can let one in); after the
 end there are `handin_min` minutes to press Submit, then it closes. "End the test" moves the end to now. The server decides every step; the page
@@ -117,6 +121,46 @@ def register(app, c, now, setting):
           "JOIN batches b ON b.id=t.batch_id JOIN courses c ON c.id=b.course_id")
 
     def test(tid): return one(TQ + " WHERE t.id=?", (tid,))
+    IN_BATCH = "(t.batch_id IN ({q}) OR t.id IN (SELECT test_id FROM final_test_batches WHERE batch_id IN ({q})))"   # q: a list or a subquery, used twice
+
+    def batches(T):
+        """Every batch of the test, the first one first: id, code, course_name, course_level, teacher_id, paper_id, assignment_id."""
+        if "_batches" not in T:
+            more = {r["id"]: r for r in rows("SELECT b.id,b.code,b.teacher_id,c.name AS course_name,c.level AS course_level,x.paper_id,x.assignment_id FROM final_test_batches x "
+                                             "JOIN batches b ON b.id=x.batch_id JOIN courses c ON c.id=b.course_id WHERE x.test_id=? ORDER BY c.name,b.code", (T["id"],))}
+            first = {"id": T["batch_id"], "code": T["batch_code"], "teacher_id": T["teacher_id"], "course_name": T["course_name"], "course_level": T["course_level"],
+                     "paper_id": (more.pop(T["batch_id"], None) or {}).get("paper_id"), "assignment_id": T["assignment_id"]}
+            T["_batches"] = [first, *more.values()]
+        return T["_batches"]
+
+    def batch_of(T, st):
+        """The batch this student takes the test with."""
+        return next((b for b in batches(T) if b["id"] == st["batch_id"]), batches(T)[0])
+
+    def enrolled(T, sid=None):
+        """{student: the batch of this test they are in}; a student of two of its batches takes it with the first."""
+        ids = [b["id"] for b in batches(T)]; out = {}
+        for r in rows(f"SELECT student_id,batch_id FROM enrollments WHERE batch_id IN ({','.join('?' * len(ids))}) AND status IN {ENROLLED}" + (" AND student_id=?" if sid else ""), (*ids, *([sid] if sid else []))):
+            if r["student_id"] not in out or ids.index(r["batch_id"]) < ids.index(out[r["student_id"]]): out[r["student_id"]] = r["batch_id"]
+        return out
+
+    def teaches(T, uid=None):
+        """The batches of this test that this teacher teaches."""
+        return {b["id"] for b in batches(T)} & set(app.extensions["teacher_batches"](uid or g.user["id"]))
+
+    def own(T, st):
+        """May the signed-in person deal with this student? Everyone but a teacher: yes, when they reach the test at all. A teacher: their own batch."""
+        return g.user["role"] != "teacher" or batch_of(T, st)["id"] in teaches(T)
+
+    def paper_of(T, st):
+        """The question paper of this student: {id (0 = the test's own), label, file, name, url}."""
+        pid = st["paper_id"] if st["paper_id"] is not None else batch_of(T, st)["paper_id"]
+        p = one("SELECT * FROM final_test_papers WHERE id=? AND test_id=?", (pid, T["id"])) if pid else None
+        if p: return {"id": p["id"], "label": p["label"], "file": p["file"], "name": p["file_name"], "url": p["test_url"]}
+        return {"id": 0, "label": None, "file": T["paper_file"], "name": T["paper_name"], "url": T["test_url"]}
+
+    def papers_of(T):
+        return rows("SELECT id,label,file_name,test_url,(file IS NOT NULL) AS has_file FROM final_test_papers WHERE test_id=? ORDER BY id", (T["id"],))
     def row(tid, sid): return one("SELECT * FROM final_test_students WHERE test_id=? AND student_id=?", (tid, sid))
 
     def invigilators(tid):
@@ -132,12 +176,17 @@ def register(app, c, now, setting):
         watch(), which also decides who runs the test and who checks the papers."""
         if g.user["role"] != "teacher": return watch(tid)
         T = test(tid)
-        return T if T and T["batch_id"] in app.extensions["teacher_batches"](g.user["id"]) else None
+        return T if T and teaches(T) else None
+
+    def seat(tid, sid):
+        """(test, student's row) for someone in the room and a student they may deal with, else (None, None)."""
+        T = sit(tid); st = row(tid, sid) if T else None
+        return (T, st) if st and own(T, st) else (None, None)
 
     def mine(tid):
         """(test, this student's row) or (None, None): in the batch, or already given access."""
         T = test(tid)
-        if not T or not one(f"SELECT 1 AS x FROM enrollments WHERE student_id=? AND batch_id=? AND status IN {ENROLLED}", (g.user["id"], T["batch_id"])): return None, None
+        if not T or not enrolled(T, g.user["id"]): return None, None
         return T, row(tid, g.user["id"])
 
     def event(tid, sid, kind, detail=None, by=None):
@@ -167,7 +216,10 @@ def register(app, c, now, setting):
         k = clock(T, st)
         # room: the test room can be opened, also after the close while someone still waits for the invigilator's OK (v0.8.92)
         room = phase(clock(T)) != "over" or bool(one("SELECT 1 AS x FROM final_test_students WHERE test_id=? AND status='in'", (T["id"],)))
-        return {"room": room, "id": T["id"], "title": T["title"], "batch_id": T["batch_id"], "batch_code": T["batch_code"], "course_name": T["course_name"], "course_level": T["course_level"],
+        bs = batches(T)
+        if g.user["role"] == "student": bs = [batch_of(T, st)] if st else [b for b in bs if b["id"] == enrolled(T, g.user["id"]).get(g.user["id"])] or bs[:1]   # their own batch only
+        return {"room": room, "id": T["id"], "title": T["title"], "batch_id": bs[0]["id"], "batch_code": ", ".join(b["code"] for b in bs), "course_name": " / ".join(dict.fromkeys(b["course_name"] for b in bs)), "course_level": bs[0]["course_level"],
+                "batches": [{k: b[k] for k in ("id", "code", "course_name")} for b in bs],
                 "duration_min": T["duration_min"], "camera": T["camera"], "mic": bool(T["mic"]), "handin_min": T["handin_min"], "late_min": T["late_min"], "early_min": T["early_min"],
                 "reading_min": reading(T), "has_paper": bool(T["paper_file"]), "uploads": bool(T["uploads"]), "max_points": T["max_points"],
                 "phase": phase(k), "ended": bool(T["ended_at"]), "invigilators": [i["full_name"] for i in invigilators(T["id"])], **times(k)}
@@ -179,13 +231,13 @@ def register(app, c, now, setting):
         u, w, a = g.user, [], []
         if u["role"] == "teacher" and not (request.args.get("batch_id", type=int) and app.extensions["reads_all"]()):   # v0.8.90: any one batch, to look at
             ids = sorted(app.extensions["teacher_batches"](u["id"])) or [0]
-            w.append(f"t.batch_id IN ({','.join('?' * len(ids))})"); a += ids
+            w.append(IN_BATCH.format(q=",".join("?" * len(ids)))); a += ids * 2
         elif u["role"] == "student":
-            w.append(f"t.batch_id IN (SELECT batch_id FROM enrollments WHERE student_id=? AND status IN {ENROLLED})"); a.append(u["id"])
+            w.append(IN_BATCH.format(q=f"SELECT batch_id FROM enrollments WHERE student_id=? AND status IN {ENROLLED}")); a += [u["id"]] * 2
         elif u["role"] == "invigilator":
             w.append("t.id IN (SELECT test_id FROM final_test_invigilators WHERE user_id=?)"); a.append(u["id"])
         bid = request.args.get("batch_id", type=int)
-        if bid: w.append("t.batch_id=?"); a.append(bid)
+        if bid: w.append(IN_BATCH.format(q="?")); a += [bid] * 2
         out = []
         for T in rows(TQ + (" WHERE " + " AND ".join(w) if w else "") + " ORDER BY t.starts_at DESC, t.id DESC LIMIT 200", a):
             close_out(T)
@@ -196,7 +248,7 @@ def register(app, c, now, setting):
                 x = card(T)
                 x["counts"] = {r["status"]: r["n"] for r in rows("SELECT status, COUNT(*) AS n FROM final_test_students WHERE test_id=? GROUP BY status", (T["id"],))}
                 x["work"] = papers.counts(T)
-                x["can_join"] = u["role"] != "teacher" or T["batch_id"] in app.extensions["teacher_batches"](u["id"])
+                x["can_join"] = u["role"] != "teacher" or bool(teaches(T))
                 if u["role"] == "invigilator": x["rules"] = rules_of(T)
                 if u["role"] == "admin": x["has_link"] = bool(T["test_url"])
             out.append(x)
@@ -246,16 +298,34 @@ def register(app, c, now, setting):
             r = str(d.get("rules") or "").strip()
             if len(r) > 4000: return None, "The rules are too long"
             out["rules"] = None if not r or r == setting("final_test_rules") else r
-        if new or "test_url" in d:
-            v = str(d.get("test_url") or "").strip()
-            if v and (not re.match(r"^https://[^\s/]+\.[^\s]+$", v) or len(v) > 1500): return None, "The test link must start with https://"
-            if v and urlsplit(v).netloc.lower() == request.host.lower(): return None, "The test link must be the link to the test, not to this portal"
-            if re.match(r"^https://docs\.google\.com/forms/.*/edit([?#]|$)", v): return None, "This is the link for editing the form. In Google Forms press Send (or Publish), copy the link for students and paste that."
-            out["test_url"] = v or None
+        if new or "test_url" in d: out["test_url"] = str(d.get("test_url") or "").strip() or None
         url, emb = out.get("test_url", old and old["test_url"]), out.get("embed", old["embed"] if old else 1)
-        if url and emb and urlsplit(url).netloc.lower() == "forms.gle":
-            return None, "A short forms.gle link cannot be shown inside the test area. Open it, copy the long address that starts with https://docs.google.com/forms/ and paste that, or choose to open the test in a new tab."
-        return out, None
+        m = link_error(url, emb, "test_url" in out)
+        for p in papers_of(old) if old and not m else []: m = m or link_error(p["test_url"], emb, False)   # "inside the test area" chosen later
+        return (None, m) if m else (out, None)
+
+    def link_error(url, emb, changed=True):
+        if not url: return None
+        if changed:
+            if not re.match(r"^https://[^\s/]+\.[^\s]+$", url) or len(url) > 1500: return "The test link must start with https://"
+            if urlsplit(url).netloc.lower() == request.host.lower(): return "The test link must be the link to the test, not to this portal"
+            if re.match(r"^https://docs\.google\.com/forms/.*/edit([?#]|$)", url): return "This is the link for editing the form. In Google Forms press Send (or Publish), copy the link for students and paste that."
+        if emb and urlsplit(url).netloc.lower() == "forms.gle":
+            return "A short forms.gle link cannot be shown inside the test area. Open it, copy the long address that starts with https://docs.google.com/forms/ and paste that, or choose to open the test in a new tab."
+
+    def set_batches(tid, first, ids):
+        """v0.8.93: the other batches of a test. Returns an error message or None. Does not commit."""
+        try: ids = {int(i) for i in ids or []} - {first}
+        except (TypeError, ValueError): return "Batch not found"
+        if len(ids) > 30: return "At most 30 batches can take one test"
+        have = {r["batch_id"] for r in rows("SELECT batch_id FROM final_test_batches WHERE test_id=?", (tid,))} - {first}
+        for b in sorted(ids - have):
+            if not one("SELECT id FROM batches WHERE id=?", (b,)): return "Batch not found"
+            db().execute("INSERT INTO final_test_batches(test_id,batch_id) VALUES(?,?)", (tid, b))
+        for b in sorted(have - ids):
+            if one("SELECT 1 AS x FROM final_test_students WHERE test_id=? AND batch_id=?", (tid, b)):
+                return f"Students of batch {one('SELECT code FROM batches WHERE id=?', (b,))['code']} have access to this test. Take their access away first."
+            db().execute("DELETE FROM final_test_batches WHERE test_id=? AND batch_id=?", (tid, b))
 
     def set_invigilators(T, ids, starts):
         """Replaces the invigilators; tells the new ones. Returns an error message or None. Does not commit."""
@@ -277,7 +347,7 @@ def register(app, c, now, setting):
         v, m = fields(d)
         if m: return err(m)
         tid = db().execute(f"INSERT INTO final_tests({','.join(v)},created_by,created_at) VALUES({','.join('?' * (len(v) + 2))})", (*v.values(), g.user["id"], text(utcnow()))).lastrowid
-        m = set_invigilators(tid, d.get("invigilator_ids"), parse(v["starts_at"]))
+        m = set_invigilators(tid, d.get("invigilator_ids"), parse(v["starts_at"])) or set_batches(tid, v["batch_id"], d.get("batch_ids"))
         if m: db().rollback(); return err(m)
         audit("final_test_add", "final_test", tid, f"{v['title']}, {local(parse(v['starts_at']))}", batch_id=v["batch_id"]); db().commit()
         return jsonify(id=tid), 201
@@ -286,17 +356,23 @@ def register(app, c, now, setting):
     @auth("admin", "teacher", perm={"admin": AREA, "teacher": "classroom"})
     def ft_get(tid):
         T, adm = test(tid), g.user["role"] == "admin"
-        if not T or not (adm or T["batch_id"] in app.extensions["teacher_batches"](g.user["id"]) or app.extensions["reads_all"]()): return err("Final test not found", 404)
+        look = adm or app.extensions["reads_all"]()   # everyone's students; a teacher sees only their own
+        if not T or not (look or teaches(T)): return err("Final test not found", 404)
         close_out(T)
         x = card(T)
-        people = rows("SELECT u.id,u.full_name,u.login_id,s.status,s.granted_at,s.entered_at,s.finished_at,s.away_count,s.extra_min,(s.student_id IS NOT NULL) AS access FROM users u "
+        where = enrolled(T); ids = sorted(where) or [0]
+        people = rows("SELECT u.id,u.full_name,u.login_id,s.batch_id,s.paper_id,s.status,s.granted_at,s.entered_at,s.finished_at,s.away_count,s.extra_min,(s.student_id IS NOT NULL) AS access FROM users u "
                       "LEFT JOIN final_test_students s ON s.student_id=u.id AND s.test_id=? WHERE s.student_id IS NOT NULL OR u.id IN "
-                      f"(SELECT student_id FROM enrollments WHERE batch_id=? AND status IN {ENROLLED}) ORDER BY u.full_name", (tid, T["batch_id"]))
-        for p in people: p["access"] = bool(p["access"])
+                      f"({','.join('?' * len(ids))}) ORDER BY u.full_name", (tid, *ids))
+        for p in people:
+            p["access"] = bool(p["access"]); b = batch_of(T, p if p["access"] else {"batch_id": where.get(p["id"])}); p["batch_id"], p["batch_code"] = b["id"], b["code"]
+        if not look: people = [p for p in people if p["batch_id"] in teaches(T)]
+        if not adm:
+            for p in people: p.pop("paper_id")
         x.update(students=people, can_manage=adm, rules=rules_of(T), extra_min=T["extra_min"])
         if adm:
             s = parse(T["starts_at"]).astimezone(MVT)
-            x.update(test_url=T["test_url"], embed=bool(T["embed"]), own_rules=bool(T["rules"]), date=s.strftime("%Y-%m-%d"), time=s.strftime("%H:%M"),
+            x.update(papers=papers_of(T), batch_papers={b["id"]: b["paper_id"] for b in batches(T)}, test_url=T["test_url"], embed=bool(T["embed"]), own_rules=bool(T["rules"]), date=s.strftime("%Y-%m-%d"), time=s.strftime("%H:%M"),
                      invigilator_ids=[i["id"] for i in invigilators(tid)], events=events(tid, 0, 500))
         return jsonify(x)
 
@@ -310,13 +386,18 @@ def register(app, c, now, setting):
         if m: return err(m)
         ch = {k: x for k, x in v.items() if x != T[k]}
         if "max_points" in ch:
-            if T["assignment_id"]: return err("Grades of this test are already in the gradebook, so its marks cannot change", 409)
+            if any(b["assignment_id"] for b in batches(T)): return err("Grades of this test are already in the gradebook, so its marks cannot change", 409)
             if one("SELECT 1 AS x FROM final_test_students WHERE test_id=? AND grade>?", (tid, ch["max_points"])): return err("Some grades are higher than that. Change those first.", 409)
-        if "title" in ch and T["assignment_id"]: db().execute("UPDATE assignments SET title=? WHERE id=?", (ch["title"], T["assignment_id"]))
+        if "title" in ch:
+            for b in batches(T):
+                if b["assignment_id"]: db().execute("UPDATE assignments SET title=? WHERE id=?", (ch["title"], b["assignment_id"]))
         if ch: db().execute(f"UPDATE final_tests SET {','.join(k + '=?' for k in ch)}, updated_at=? WHERE id=?", (*ch.values(), text(utcnow()), tid))
         if "invigilator_ids" in d:
             m = set_invigilators(tid, d["invigilator_ids"], parse(v.get("starts_at", T["starts_at"])))
             if m: db().rollback(); return err(m)
+        if "batch_ids" in d:
+            m = set_batches(tid, T["batch_id"], d["batch_ids"])
+            if m: db().rollback(); return err(m, 409)
         if "starts_at" in ch:
             who = [r["student_id"] for r in rows("SELECT student_id FROM final_test_students WHERE test_id=? AND status='allowed'", (tid,))] + [i["id"] for i in invigilators(tid)]
             c.notify(who, "final_test", f"New time: {v.get('title', T['title'])}", f"The test now starts {local(parse(ch['starts_at']))}", f"final_test:{tid}")
@@ -330,11 +411,11 @@ def register(app, c, now, setting):
         T = test(tid)
         if not T: return err("Final test not found", 404)
         if phase(clock(T)) in ("reading", "running", "handin"): return err("This test is running. End it first.", 409)
-        papers.delete_files(T)
-        for t in ("files", "signals", "messages", "events", "students", "invigilators"): db().execute(f"DELETE FROM final_test_{t} WHERE test_id=?", (tid,))
+        papers.delete_files(T); entries = [b["assignment_id"] for b in batches(T) if b["assignment_id"]]
+        for t in ("files", "signals", "messages", "events", "students", "invigilators", "batches", "papers"): db().execute(f"DELETE FROM final_test_{t} WHERE test_id=?", (tid,))
         db().execute("DELETE FROM final_tests WHERE id=?", (tid,))
-        if T["assignment_id"]:   # its results leave the gradebook with it (the page says so before it asks)
-            db().execute("DELETE FROM submissions WHERE assignment_id=?", (T["assignment_id"],)); db().execute("DELETE FROM assignments WHERE id=?", (T["assignment_id"],))
+        for a in entries:   # its results leave the gradebooks with it (the page says so before it asks)
+            db().execute("DELETE FROM submissions WHERE assignment_id=?", (a,)); db().execute("DELETE FROM assignments WHERE id=?", (a,))
         audit("final_test_delete", "final_test", tid, T["title"], batch_id=T["batch_id"]); db().commit()
         return jsonify(ok=True)
 
@@ -349,10 +430,10 @@ def register(app, c, now, setting):
         if not ids: return err("Choose at least one student")
         have = {r["student_id"]: r for r in rows("SELECT * FROM final_test_students WHERE test_id=?", (tid,))}
         if d.get("on"):
-            allowed = {r["student_id"] for r in rows(f"SELECT student_id FROM enrollments WHERE batch_id=? AND status IN {ENROLLED}", (T["batch_id"],))}
-            if ids - allowed - set(have): return err("Only students of this batch can be given access")
+            allowed = enrolled(T)
+            if ids - set(allowed) - set(have): return err("Only students of the batches of this test can be given access")
             new = ids - set(have)
-            for i in new: db().execute("INSERT OR IGNORE INTO final_test_students(test_id,student_id,granted_by,granted_at) VALUES(?,?,?,?)", (tid, i, g.user["id"], text(utcnow())))
+            for i in new: db().execute("INSERT OR IGNORE INTO final_test_students(test_id,student_id,granted_by,granted_at,batch_id) VALUES(?,?,?,?,?)", (tid, i, g.user["id"], text(utcnow()), allowed[i]))
             c.notify(new, "final_test", f"Final test: {T['title']}", f"You have been given access. It starts {local(parse(T['starts_at']))}. Read the rules before the day.", f"final_test:{tid}")
         else:
             new = ids & set(have)
@@ -399,24 +480,33 @@ def register(app, c, now, setting):
         close_out(T)
         n, peer = utcnow(), request.args.get("peer") or ""
         seen = text(n - dt.timedelta(seconds=ONLINE_SECONDS))
-        ss = rows("SELECT s.student_id AS id,u.full_name,u.login_id,s.status,s.entered_at,s.finished_at,s.last_seen_at,s.extra_min,s.handin_extra,s.wrote_at,s.cam,s.mic,s.away,s.away_count,s.hand,s.client_id,s.late_ok,s.check_state,"
+        ss = rows("SELECT s.student_id AS id,u.full_name,u.login_id,s.status,s.entered_at,s.finished_at,s.last_seen_at,s.extra_min,s.handin_extra,s.wrote_at,s.cam,s.mic,s.away,s.away_count,s.hand,s.client_id,s.late_ok,s.check_state,s.batch_id,s.paper_id,"
                   "CASE WHEN s.frame IS NULL THEN NULL ELSE s.frame_at END AS frame_at FROM final_test_students s JOIN users u ON u.id=s.student_id WHERE s.test_id=? ORDER BY u.full_name", (tid,))
         pages = {r["student_id"]: r["n"] for r in rows("SELECT student_id, COUNT(*) AS n FROM final_test_files WHERE test_id=? GROUP BY student_id", (tid,))}
+        ss = [s for s in ss if own(T, s)]; seen_ids, many = {s["id"] for s in ss}, len(batches(T)) > 1
         for s in ss:
+            s["batch_code"] = batch_of(T, s)["code"] if many else None
+            if g.user["role"] != "teacher": s["paper"] = paper_of(T, s)["label"]
+            s.pop("paper_id")
             s["online"] = s["status"] == "in" and (s["last_seen_at"] or "") >= seen
             k = clock(T, s); s["ends_at"], s["stage"], s["pages"] = ts(k["ends"]), phase(k, n), pages.get(s["id"], 0)
             for k in ("cam", "mic", "away", "hand", "late_ok"): s[k] = bool(s[k])
         sig = take_signals(tid, peer) if peer.startswith(f"v:{g.user['id']}:") else []
         if sig: db().commit()
         after, aev = request.args.get("after", 0, type=int), request.args.get("after_event", 0, type=int)
-        msgs = rows("SELECT m.id,m.student_id,m.from_staff,m.body,m.at,u.full_name AS author,s.full_name AS student FROM final_test_messages m LEFT JOIN users u ON u.id=m.user_id "
+        msgs = rows("SELECT m.id,m.student_id,m.from_staff,m.body,m.at,m.batch_id,u.full_name AS author,s.full_name AS student FROM final_test_messages m LEFT JOIN users u ON u.id=m.user_id "
                     "LEFT JOIN users s ON s.id=m.student_id WHERE m.test_id=? AND m.id>? ORDER BY m.id LIMIT 300", (tid, after))
-        return jsonify(test=card(T), now=ts(n), students=ss, messages=msgs, events=events(tid, aev, 200), signals=sig, ice=ice(), can_control=g.user["role"] != "teacher")
+        evs = events(tid, aev, 200)
+        if g.user["role"] == "teacher":   # only about their own students, or for everyone
+            mine_b = teaches(T)
+            msgs = [m for m in msgs if (m["student_id"] in seen_ids if m["student_id"] else m["batch_id"] is None or m["batch_id"] in mine_b)]
+            evs = [e for e in evs if not e["student_id"] or e["student_id"] in seen_ids]
+        return jsonify(test=card(T), now=ts(n), students=ss, messages=msgs, events=evs, signals=sig, ice=ice(), can_control=g.user["role"] != "teacher")
 
     @app.post("/api/final-tests/<int:tid>/students/<int:sid>/action")
     @ROOM
     def ft_action(tid, sid):
-        T = sit(tid); st = row(tid, sid) if T else None
+        T, st = seat(tid, sid)
         if not st: return err("Student not found in this test", 404)
         d = request.get_json(silent=True) or {}
         a, me = d.get("action"), g.user["id"]
@@ -466,7 +556,7 @@ def register(app, c, now, setting):
     @app.get("/api/final-tests/<int:tid>/students/<int:sid>/frame")
     @ROOM
     def ft_frame_get(tid, sid):
-        st = row(tid, sid) if sit(tid) else None
+        st = seat(tid, sid)[1]
         if not st or not st["frame"]: return err("No picture", 404)
         return Response(base64.b64decode(st["frame"]), mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
 
@@ -554,14 +644,15 @@ def register(app, c, now, setting):
         sig = take_signals(tid, f"s:{sid}")
         db().commit()
         ready = T["camera"] != "required" or cam
-        url = T["test_url"] if ph in ("running", "handin") else None
+        P = paper_of(T, st)
+        url = P["url"] if ph in ("running", "handin") else None
         msgs = rows("SELECT m.id,m.student_id,m.from_staff,m.body,m.at,CASE WHEN u.role='teacher' THEN u.full_name END AS teacher FROM final_test_messages m LEFT JOIN users u ON u.id=m.user_id "
-                    "WHERE m.test_id=? AND m.id>? AND (m.student_id=? OR (m.student_id IS NULL AND m.from_staff=1)) ORDER BY m.id LIMIT 100",
-                    (tid, int(d.get("after") or 0) if str(d.get("after") or 0).isdigit() else 0, sid))
-        return jsonify(status="in", url=(embed_url(url) if T["embed"] else url) if url and ready else None, embed=bool(T["embed"]), has_link=bool(T["test_url"]),
+                    "WHERE m.test_id=? AND m.id>? AND (m.student_id=? OR (m.student_id IS NULL AND m.from_staff=1 AND (m.batch_id IS NULL OR m.batch_id=?))) ORDER BY m.id LIMIT 100",
+                    (tid, int(d.get("after") or 0) if str(d.get("after") or 0).isdigit() else 0, sid, batch_of(T, st)["id"]))
+        return jsonify(status="in", url=(embed_url(url) if T["embed"] else url) if url and ready else None, embed=bool(T["embed"]), has_link=bool(P["url"]),
                        signals=sig, messages=msgs, hand=bool(hand), **base,
-                       has_paper=bool(T["paper_file"]), paper=T["paper_file"][:12] if T["paper_file"] and ready and ph in ("reading", "running") else None,
-                       uploads=bool(T["uploads"]), files=papers.files(tid, sid) if paper_handin else [], check=st["check_state"], check_note=st["check_note"])
+                       has_paper=bool(P["file"]), paper=P["file"][:12] if P["file"] and ready and ph in ("reading", "running") else None,
+                       uploads=bool(T["uploads"]), files=papers.files(tid, sid) if paper_handin else [], check=st["check_state"], check_note=st["check_note"], paper_id=P["id"])
 
     @app.post("/api/final-tests/<int:tid>/frame")
     @STUDENT
@@ -609,9 +700,10 @@ def register(app, c, now, setting):
             T, staff = sit(tid), 1
             if not T: return err("Final test not found", 404)
             sid = d.get("student_id") or None
-            if sid is not None and not (str(sid).isdigit() and row(tid, int(sid))): return err("Student not found in this test", 404)
+            if sid is not None and not (str(sid).isdigit() and seat(tid, int(sid))[1]): return err("Student not found in this test", 404)
         if not body: return err("Write a message")
-        mid = db().execute("INSERT INTO final_test_messages(test_id,student_id,from_staff,user_id,body,at) VALUES(?,?,?,?,?,?)", (tid, sid, staff, g.user["id"], body, text(utcnow()))).lastrowid
+        to = sorted(teaches(T)) if g.user["role"] == "teacher" and not sid and len(batches(T)) > 1 else [None]   # "everyone" of a teacher = their own classes
+        for b in to: mid = db().execute("INSERT INTO final_test_messages(test_id,student_id,from_staff,user_id,body,at,batch_id) VALUES(?,?,?,?,?,?,?)", (tid, sid, staff, g.user["id"], body, text(utcnow()), b)).lastrowid
         db().commit()
         return jsonify(id=mid), 201
 
@@ -627,12 +719,12 @@ def register(app, c, now, setting):
             frm, ok = f"s:{g.user['id']}", kind == "offer" and re.fullmatch(r"v:\d+:[A-Za-z0-9]{8,40}", to)
             if ok:   # only to someone who may watch this test
                 v = one("SELECT id,role,permissions FROM users WHERE id=? AND is_active=1", (int(to.split(":")[1]),))
-                ok = v and ((v["role"] == "admin" and c.has_perm(v, AREA)) or (v["role"] == "teacher" and c.has_perm(v, "classroom") and T["batch_id"] in app.extensions["teacher_batches"](v["id"])) or one("SELECT 1 AS x FROM final_test_invigilators WHERE test_id=? AND user_id=?", (tid, v["id"])))
+                ok = v and ((v["role"] == "admin" and c.has_perm(v, AREA)) or (v["role"] == "teacher" and c.has_perm(v, "classroom") and batch_of(T, st)["id"] in teaches(T, v["id"])) or one("SELECT 1 AS x FROM final_test_invigilators WHERE test_id=? AND user_id=?", (tid, v["id"])))
         else:
             if not sit(tid): return err("Final test not found", 404)
             frm = str(d.get("peer") or "")
             m = re.fullmatch(r"s:(\d+)", to)
-            ok = re.fullmatch(rf"v:{g.user['id']}:[A-Za-z0-9]{{8,40}}", frm) and kind in ("want", "answer", "snap") and m and row(tid, int(m.group(1)))
+            ok = re.fullmatch(rf"v:{g.user['id']}:[A-Za-z0-9]{{8,40}}", frm) and kind in ("want", "answer", "snap") and m and seat(tid, int(m.group(1)))[1]
         if not ok or (data is not None and (not isinstance(data, str) or len(data) > MAX_SIGNAL)): return err("Not allowed", 400)
         db().execute("DELETE FROM final_test_signals WHERE test_id=? AND at<?", (tid, text(utcnow() - dt.timedelta(seconds=SIGNAL_SECONDS))))
         db().execute("INSERT INTO final_test_signals(test_id,to_peer,from_peer,kind,data,at) VALUES(?,?,?,?,?,?)", (tid, to, frm, kind, data, text(utcnow()))); db().commit()
@@ -642,4 +734,5 @@ def register(app, c, now, setting):
     import finalpapers
     from types import SimpleNamespace
     papers = finalpapers.register(app, c, SimpleNamespace(AREA=AREA, ENROLLED=ENROLLED, ADMIN=ADMIN, STUDENT=STUDENT, test=test, row=row, watch=watch, mine=mine, inside=inside, event=event,
-                                  clock=clock, phase=phase, utcnow=utcnow, text=text, card=card, close_out=close_out, invigilators=invigilators, local=local))
+                                  clock=clock, phase=phase, utcnow=utcnow, text=text, card=card, close_out=close_out, invigilators=invigilators, local=local, batches=batches, batch_of=batch_of,
+                                  teaches=teaches, own=own, paper_of=paper_of, papers_of=papers_of, link_error=link_error))

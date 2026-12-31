@@ -529,7 +529,7 @@ Notification links: `office:c<conversation id>`, `office:t<task id>`. A pop-up o
 |---|---|---|---|
 | GET | `/api/all-classes` | teacher with `all_classes` and `classroom` | every batch with its teacher, times, number of students, `mine` |
 
-With `all_classes` a teacher may also GET the class routes of any batch (attendance, assignments and answers, gradebook, results, materials, outlines, recordings, timetable, tutorials, final tests) by its `batch_id` or item id; any other method on a batch that is not theirs answers 403 or 404. Lists without a `batch_id` stay their own batches. `GET /api/staff/papers` has `sees_all`; such a teacher reads and comments on every paper, a `decision` answers 403.
+With `all_classes` a teacher may also GET the class routes of any batch (attendance, assignments and answers, gradebook, results, materials, outlines, recordings, timetable, tutorials, final tests) by its `batch_id` or item id; any other method on a batch that is not theirs answers 403 or 404. Lists without a `batch_id` stay their own batches. Test papers are not part of it since v0.8.93.
 
 ## v0.8.91: teachers in the final test room
 
@@ -538,3 +538,7 @@ The batch's own teacher (area `classroom`) may use `GET /api/final-tests/<id>/mo
 ## v0.8.92: checking the pages before Finish
 
 `POST /api/final-tests/<id>/hand-in` (student, `{client}`). `POST .../students/<sid>/action` takes `pages_ok` and `pages_back` (`reason` required), invigilator and admin. `POST .../finish` answers 409 before the OK when the test has uploads. `beat` has `check`, `check_note`; `monitor` students have `check_state`; tests have `room`.
+
+## v0.8.93: several batches and question papers in a final test
+
+`POST`/`PATCH /api/final-tests` take `batch_ids` (the other batches). Tests have `batches`. Admin: `POST /api/final-tests/<id>/question-papers` and `.../question-papers/<pid>` (multipart `label`, `file`, `test_url`), `DELETE .../question-papers/<pid>`, `POST .../assign-paper` `{paper_id, batch_id | student_ids}` (0 = main paper). Staff: `GET .../paper?paper_id=`. A teacher gets 404 for students of other batches. `GET /api/staff/papers`: own papers; head teachers also those of teachers who are not head teachers; admins all.

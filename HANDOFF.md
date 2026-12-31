@@ -658,3 +658,6 @@
 
 ## Done: v0.8.92 (see CHANGES-v0.8.92.md)
 - Final test with pages: Hand in -> invigilator checks in the room (final_test_students.check_state) -> Finish. Tests: test_v0892.py, e2e_v0892.py.
+
+## Done: v0.8.93 (see CHANGES-v0.8.93.md)
+- Final test: several batches (final_test_batches), further question papers (final_test_papers), teachers only with their own students. Test papers: testpapers.may_see(), without all_classes. Tests: test_v0893.py, e2e_v0893.py.

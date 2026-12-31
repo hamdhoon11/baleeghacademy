@@ -344,7 +344,7 @@ async function srPapers() {
   const row = p => `<div class="cl"><div><b>${esc(p.title)}</b> ${tpStatus(p)} ${p.version > 1 ? tag(t("Version {n}").replace("{n}", p.version)) : ""}`
     + `<br><span class="hint">${j.sees_all ? esc(p.teacher_name || t("Removed person")) + " · " : ""}${tpBatch(p) ? tpBatch(p) + " · " : ""}${p.test_date ? esc(t("Test on {d}").replace("{d}", p.test_date)) + " · " : ""}${srTime(p.updated_at || p.created_at)}${p.comments ? " · " + esc(t("{n} comments").replace("{n}", p.comments)) : ""}</span></div>`
     + `<button type="button" class="btn sm${p.status === "submitted" && j.can_review && !p.mine ? "" : " alt"}" data-do="tpOpen" data-id="${p.id}">${esc(t(p.status === "submitted" && j.can_review && !p.mine ? "Review" : "open"))}</button></div>`;
-  const who = j.can_review ? t("tp_hint_review") : j.sees_all ? t("tp_hint_watch") : t("tp_hint_teacher");
+  const who = t(j.is_head ? "tp_hint_head" : j.can_review ? "tp_hint_review" : "tp_hint_teacher");
   return `<div class="panel"><p class="hint">${esc(who)}${j.no_head ? " " + esc(t("tp_no_head")) : ""}</p><p><button type="button" class="btn" data-do="tpAdd">${esc(t("Upload a test paper"))}</button></p>${filt}</div>`
     + `<div class="panel">${j.papers.map(row).join("") || `<p>${esc(t(all ? "No papers match these filters." : "No test papers yet."))}</p>`}</div>`;
 }

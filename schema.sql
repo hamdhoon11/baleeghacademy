@@ -974,6 +974,25 @@ CREATE TABLE IF NOT EXISTS final_test_invigilators (
   user_id INTEGER NOT NULL REFERENCES users(id),
   PRIMARY KEY (test_id, user_id)
 );
+-- v0.8.93: further question papers of a test. The test's own paper (final_tests.paper_file, test_url) is paper 0, for everyone who is given no other
+CREATE TABLE IF NOT EXISTS final_test_papers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  test_id INTEGER NOT NULL REFERENCES final_tests(id),
+  label TEXT NOT NULL,
+  file TEXT,
+  file_name TEXT,
+  test_url TEXT,
+  created_at TEXT NOT NULL
+);
+-- v0.8.93: the other batches that take the same test (final_tests.batch_id is the first one). The first batch has a row only when it was given another paper
+CREATE TABLE IF NOT EXISTS final_test_batches (
+  test_id INTEGER NOT NULL REFERENCES final_tests(id),
+  batch_id INTEGER NOT NULL REFERENCES batches(id),
+  paper_id INTEGER REFERENCES final_test_papers(id),   -- NULL = the test's own paper
+  assignment_id INTEGER REFERENCES assignments(id),    -- this batch's gradebook entry (the first batch's is final_tests.assignment_id)
+  PRIMARY KEY (test_id, batch_id)
+);
+CREATE INDEX IF NOT EXISTS idx_final_test_batches ON final_test_batches(batch_id);
 -- one row = this student was given access to this test by an admin
 CREATE TABLE IF NOT EXISTS final_test_students (
   test_id INTEGER NOT NULL REFERENCES final_tests(id),
@@ -1005,6 +1024,8 @@ CREATE TABLE IF NOT EXISTS final_test_students (
   work_note TEXT,                           -- why it was sent back
   check_state TEXT,                         -- v0.8.92: handed in, still in the test area: waiting, ok (may press Finish), back (hand in again)
   check_note TEXT,
+  batch_id INTEGER REFERENCES batches(id),  -- v0.8.93: the batch they take it with (NULL = the test's first batch): its teacher grades, its gradebook gets the grade
+  paper_id INTEGER,                         -- their own question paper: NULL = the batch's, 0 = the test's own, else final_test_papers.id
   PRIMARY KEY (test_id, student_id)
 );
 CREATE TABLE IF NOT EXISTS final_test_files (   -- v0.8.86: the students' scanned pages
@@ -1034,7 +1055,8 @@ CREATE TABLE IF NOT EXISTS final_test_messages (
   from_staff INTEGER NOT NULL DEFAULT 0,
   user_id INTEGER REFERENCES users(id),
   body TEXT NOT NULL,
-  at TEXT NOT NULL
+  at TEXT NOT NULL,
+  batch_id INTEGER REFERENCES batches(id)   -- v0.8.93: to everyone of one batch (a teacher writes only to their own class)
 );
 CREATE INDEX IF NOT EXISTS idx_final_test_messages ON final_test_messages(test_id, id);
 -- short notes the two browsers exchange to connect the camera directly; read once and deleted

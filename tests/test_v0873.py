@@ -101,6 +101,22 @@ class V0873(unittest.TestCase):
         # the teacher deletes their own paper before approval
         self.assertEqual(self.c.delete(f"/api/staff/papers/{pid2}", headers=self.T2).status_code, 200)
 
+    def test_05_a_head_teachers_paper_is_for_them_and_the_admins(self):   # v0.8.93
+        h2 = self.c.post("/api/users", json={"email": "h2@v73.test", "password": PW, "full_name": "Second Head", "role": "teacher", "phone": "7771234"}, headers=self.H).get_json()["id"]
+        self.sql_("UPDATE users SET must_change_password=0 WHERE id=?", (h2,)); self.c.post("/api/staff/head", json={"user_id": h2, "is_head": True}, headers=self.H); H2 = self.login("h2@v73.test", PW)
+        try:
+            n = len(self.notes(h2)); pid = self.upload(self.HD, "Head paper").get_json()["id"]; u = f"/api/staff/papers/{pid}"; vid = self.c.get(u, headers=self.HD).get_json()["versions"][0]["id"]
+            self.assertEqual(len(self.notes(h2)), n)   # the other head teacher is not told; the admins are
+            self.assertTrue(self.sql_("SELECT 1 FROM notifications n JOIN users u ON u.id=n.user_id WHERE u.role='admin' AND n.title='Test paper to review: Head paper'"))
+            for h, code in ((self.HD, 200), (self.H, 200), (H2, 404), (self.T1, 404)):
+                for p in (u, f"{u}/files/{vid}"): self.assertEqual(self.c.get(p, headers=h).status_code, code, p)
+                self.assertEqual(pid in [x["id"] for x in self.c.get("/api/staff/papers", headers=h).get_json()["papers"]], code == 200)
+            self.assertNotIn(self.head, [x["id"] for x in self.c.get("/api/staff/papers", headers=H2).get_json()["teachers"]])
+            self.assertEqual(self.c.post(u + "/comments", json={"body": "ok", "decision": "approved"}, headers=H2).status_code, 404)
+            t = self.upload(self.T1, "Teacher paper").get_json()["id"]   # a teacher's paper: both head teachers
+            for h in (self.HD, H2): self.assertEqual(self.c.get(f"/api/staff/papers/{t}", headers=h).status_code, 200)
+        finally: self.c.post("/api/staff/head", json={"user_id": h2, "is_head": False}, headers=self.H)
+
     def test_03_upload_checks_and_filters(self):
         self.assertEqual(self.upload(self.T1, "").status_code, 400)
         r = self.c.post("/api/staff/papers", data={"title": "No file"}, headers=self.T1, content_type="multipart/form-data")

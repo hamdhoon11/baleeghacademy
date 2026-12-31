@@ -293,12 +293,11 @@ views.all_classes = async () => {
   const shown = list.filter(x => (f.closed || x.status !== "closed") && (!f.tid || String(x.teacher_id) === f.tid) && (!q || `${x.course_name} ${x.code} ${x.teacher_name || ""}`.toLowerCase().includes(q)));
   const courses = [...new Map(shown.map(x => [x.course_id, x.course_name])).entries()];
   const row = x => `<div class="cl"><div><b>${esc(x.code)}</b> ${x.mine ? tag(t("Your class"), "ok") : ""}${x.status === "closed" ? tag(t("closed")) : ""}<br><span class="hint">${t("teacher")}: <span dir="auto">${esc(x.teacher_name || "–")}</span> · ${esc(x.days ? x.days.split(",").map(dayName).join(", ") : "–")} ${hhmm(x)} · ${esc(t("{n} students").replace("{n}", x.students))}</span></div><button class="btn sm" data-do="acOpen" data-id="${x.id}" aria-label="${esc(t("open") + ": " + x.course_name + " " + x.code)}">${t("open")}</button></div>`;
-  return `<h1>${t("all_classes")}</h1><p class="hint">${t("ac_hint")}</p>${S.user.tabs.includes("staff_room") ? `<p><button class="btn" data-do="acPapers">${t("Test papers from all teachers")}</button></p>` : ""}
+  return `<h1>${t("all_classes")}</h1><p class="hint">${t("ac_hint")}</p>
     <div class="panel"><form id="acf" class="row"><label>${t("search")}<input id="ac_q" value="${esc(f.q || "")}"></label><label>${t("teacher")}<select id="ac_t"><option value="">${t("All teachers")}</option>${teachers.map(([i, n]) => `<option value="${i}" ${String(i) === f.tid ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label><label class="inl"><input type="checkbox" id="ac_c" ${f.closed ? "checked" : ""}> ${t("Show closed classes")}</label><button class="btn alt">${t("Show")}</button></form></div>
     ${courses.map(([i, n]) => `<div class="panel"><h2>${esc(n)}</h2>${shown.filter(x => x.course_id === i).map(row).join("")}</div>`).join("") || `<div class="panel"><p>${t(list.length ? "no_match" : "empty")}</p></div>`}`;
 };
 DO.acOpen = d => { go({ac: +d.id, aid: null}); return false; };
-DO.acPapers = () => { SR.tab = "papers"; SR.paper = null; openTab("staff_room"); return false; };
 async function acTutorials(b) {
   const list = await api(`/tutorials?batch_id=${b.id}&limit=100`), open = list.find(x => x.id === S.topen && x.can_view_answers);
   const panel = open ? answersList({...await api("/tutorials/" + open.id + "/submissions"), view_only: true}) : "";
